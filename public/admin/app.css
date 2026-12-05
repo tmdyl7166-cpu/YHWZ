@@ -70,6 +70,16 @@ input,select,textarea{font-family:inherit;font-size:14px}
 .badge.warn{background:var(--warn-soft);color:var(--warn)}
 .badge.danger{background:var(--danger-soft);color:var(--danger)}
 .badge.info{background:var(--brand-soft);color:var(--brand)}
+.geo-risk-row td{background:#fff0ee !important}
+.geo-risk-row:hover td{background:#ffe5e1 !important}
+.geo-risk-text{color:#b42318 !important;font-weight:700}
+.chart-bars{display:grid;gap:9px;margin-top:12px}
+.chart-row{display:grid;grid-template-columns:minmax(110px,1fr) minmax(120px,3fr) 56px;gap:10px;align-items:center;font-size:12px}
+.chart-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+.chart-track{height:11px;background:#eef2f7;border-radius:999px;overflow:hidden}
+.chart-track i{height:100%;display:block;border-radius:inherit;background:linear-gradient(90deg,#4c7dff,#1a56ff)}
+.chart-row b{text-align:right;font-variant-numeric:tabular-nums}
+.chart-empty{padding:10px 0;color:var(--muted);font-size:12.5px}
 
 .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
 .toolbar .grow{flex:1}

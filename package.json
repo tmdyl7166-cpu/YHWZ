@@ -7,7 +7,11 @@
   "scripts": {
     "start": "node server.js",
     "seed": "node scripts/reset.js",
-    "smoke": "node scripts/smoke.js"
+    "smoke": "node scripts/smoke.js",
+    "geoip:update": "node scripts/update-geoip.js"
+  },
+  "dependencies": {
+    "maxmind": "^4.3.22"
   },
   "engines": {
     "node": ">=22.5"

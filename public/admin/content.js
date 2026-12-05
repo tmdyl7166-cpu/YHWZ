@@ -907,6 +907,14 @@
         (canWriteSettings ? '<button type="button" class="btn btn-ghost btn-sm" id="addRewardTier">+ 添加分档</button>' : '') + '</div>' +
         '</div></div>' +
 
+        '<div class="panel"><div class="panel-head"><h2>IP 地区与国家白名单</h2></div><div class="panel-body form-grid">' +
+        '<div class="field full"><label>GeoIP 数据库状态</label><span class="badge ' + (r.geoip && r.geoip.ready ? 'ok' : 'warn') + '">' +
+        esc(r.geoip && r.geoip.message || '未检测到本地国家数据库') + '</span><span class="hint">需先运行 npm run geoip:update 获取本地离线库；访问者 IP 不会发送到定位服务。</span></div>' +
+        '<div class="field full"><label>允许访问的国家代码</label><textarea data-s="geoip_allowed_countries" rows="2"' +
+        (canWriteSettings ? '' : ' readonly') + ' placeholder="例如：US, CA, GB">' + esc(s.geoip_allowed_countries || '') +
+        '</textarea><span class="hint">填写 ISO 3166-1 alpha-2 两位代码，以逗号或空格分隔。留空时不按国家告警；数据库识别出未列入白名单的国家后，访问记录和告警会标红并进入人工核查，不会自动封禁。</span></div>' +
+        '</div></div>' +
+
         '<div class="panel"><div class="panel-head"><h2>前台软件下载横幅</h2></div><div class="panel-body form-grid">' +
         f('download_banner_title', '横幅标题', { full: true, hint: '留空时使用默认标题' }) +
         '<div class="field"><label>显示横幅</label><select data-s="download_banner_enabled"' + (canWriteSettings ? '' : ' disabled') + '>' +

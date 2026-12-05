@@ -7,6 +7,7 @@ const { init, get, getSettings, all, run, nowISO } = require('./lib/db');
 const api = require('./lib/api');
 const site = require('./lib/site');
 const memberLib = require('./lib/member');
+const geoip = require('./lib/geoip');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -17,6 +18,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 init(DATA_DIR);
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+geoip.initialize(DATA_DIR);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -145,9 +147,10 @@ function recordVisitorVisit(req, pathname, member) {
   const forwardedIp = req.headers['x-forwarded-for'];
   const ip = String(forwardedIp ? forwardedIp : req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 100);
   const device = identifyVisitorDevice(req.headers['user-agent']);
+  const country = geoip.lookup(ip) || { code: '', name: '' };
   run(
-    'INSERT INTO visitor_logs(ip,path,device_type,os,browser,member_id,created_at) VALUES(?,?,?,?,?,?,?)',
-    ip, pathname.slice(0, 500), device.deviceType, device.os, device.browser, member ? member.id : null, nowISO()
+    'INSERT INTO visitor_logs(ip,country_code,country_name,path,device_type,os,browser,member_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+    ip, country.code, country.name, pathname.slice(0, 500), device.deviceType, device.os, device.browser, member ? member.id : null, nowISO()
   );
 }
 
