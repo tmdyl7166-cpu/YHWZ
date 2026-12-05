@@ -823,6 +823,17 @@
 
     A.api('GET', '/api/settings').then(function (r) {
       var s = r.settings || {};
+      var rewardTiers = [];
+      try { rewardTiers = JSON.parse(s.activation_reward_tiers || '[]'); } catch (error) {
+        A.toast('积分奖励分档配置格式错误', 'err');
+      }
+      if (!Array.isArray(rewardTiers) || !rewardTiers.length) {
+        rewardTiers = [
+          { maxPoints: 100, minPercent: 20, maxPercent: 30 },
+          { maxPoints: 500, minPercent: 30, maxPercent: 50 },
+          { maxPoints: null, minPercent: 0, maxPercent: 0 }
+        ];
+      }
       function f(k, label, opts) {
         opts = opts || {};
         var v = s[k] == null ? '' : s[k];
@@ -840,6 +851,29 @@
               (current ? '<button type="button" class="btn btn-ghost btn-sm" data-package-delete="' + platform + '">移除</button>' : '')
             : '') +
           '</div><span class="hint">' + (platform === 'android' ? '仅支持 APK，最大 500 MB。' : '支持 EXE 或 MSI，最大 500 MB。') + '</span></div>';
+      }
+      function rewardTierRows() {
+        return rewardTiers.map(function (tier, index) {
+          return '<div class="form-grid reward-tier-row" data-reward-tier style="padding:12px 0;border-top:1px solid #eef1f6">' +
+            '<div class="field"><label>积分上限（最后一档留空表示无上限）</label><input data-reward-max type="number" min="1" max="1000000" value="' +
+            (tier.maxPoints === null ? '' : esc(tier.maxPoints)) + '"' + (canWriteSettings ? '' : ' readonly') + '></div>' +
+            '<div class="field"><label>最低额外返还（%）</label><input data-reward-min type="number" min="0" max="100" value="' +
+            esc(tier.minPercent) + '"' + (canWriteSettings ? '' : ' readonly') + '></div>' +
+            '<div class="field"><label>最高额外返还（%）</label><input data-reward-max-percent type="number" min="0" max="100" value="' +
+            esc(tier.maxPercent) + '"' + (canWriteSettings ? '' : ' readonly') + '></div>' +
+            (canWriteSettings ? '<div class="field"><label>&nbsp;</label><button type="button" class="btn btn-ghost btn-sm" data-remove-reward-tier="' + index + '">移除分档</button></div>' : '') +
+            '</div>';
+        }).join('');
+      }
+      function readRewardTierRows() {
+        return A.$$('[data-reward-tier]', root).map(function (row) {
+          var maxValue = row.querySelector('[data-reward-max]').value.trim();
+          return {
+            maxPoints: maxValue === '' ? null : Number(maxValue),
+            minPercent: Number(row.querySelector('[data-reward-min]').value),
+            maxPercent: Number(row.querySelector('[data-reward-max-percent]').value)
+          };
+        });
       }
       root.innerHTML =
         '<div class="editor-layout"><div style="display:flex;flex-direction:column;gap:16px">' +
@@ -867,7 +901,10 @@
         '</select></div>' +
         f('support_url', '在线客服地址', { full: true, placeholder: 'https://你的客服系统地址' , hint: '填 https 链接，访客点击 Support 后会跳转到该地址' }) +
         f('live_url', '直播间地址', { full: true, placeholder: 'https://直播页地址', hint: '填 https 链接；会员点击 Live 后会跳转到此地址' }) +
-        f('member_notice', '会员页提示语', { type: 'textarea', full: true, rows: 2, hint: '显示在登录页与「我的」顶部，建议写明积分用途与限制' }) +
+        f('member_notice', '会员页提示语', { type: 'textarea', full: true, rows: 2, hint: '留空则前台不显示提示语' }) +
+        '<div class="field full"><label>激活积分额外返还规则</label><p class="hint">按本次扣除总积分分档；上限递增且最后一档必须留空。返还包含原积分本金，并额外随机返还所设百分比（0–100%）。</p><div id="rewardTierRows">' +
+        rewardTierRows() + '</div>' +
+        (canWriteSettings ? '<button type="button" class="btn btn-ghost btn-sm" id="addRewardTier">+ 添加分档</button>' : '') + '</div>' +
         '</div></div>' +
 
         '<div class="panel"><div class="panel-head"><h2>前台软件下载横幅</h2></div><div class="panel-body form-grid">' +
@@ -944,12 +981,42 @@
       if (btn) btn.addEventListener('click', function () {
         var payload = {};
         A.$$('[data-s]', root).forEach(function (el) { payload[el.getAttribute('data-s')] = el.value; });
+        payload.activation_reward_tiers = A.$$('[data-reward-tier]', root).map(function (row) {
+          var maxValue = row.querySelector('[data-reward-max]').value.trim();
+          return {
+            maxPoints: maxValue === '' ? null : Number(maxValue),
+            minPercent: Number(row.querySelector('[data-reward-min]').value),
+            maxPercent: Number(row.querySelector('[data-reward-max-percent]').value)
+          };
+        });
         A.api('PUT', '/api/settings', payload).then(function (res) {
           A.state.settings = res.settings;
           document.getElementById('brandName').textContent = res.settings.site_name;
           A.toast('设置已保存', 'ok');
         }).catch(function (e) { A.toast(e.message, 'err'); });
       });
+      var rewardRows = document.getElementById('rewardTierRows');
+      if (rewardRows && canWriteSettings) {
+        rewardRows.addEventListener('click', function (event) {
+          var remove = event.target.closest('[data-remove-reward-tier]');
+          if (!remove) return;
+          if (rewardTiers.length <= 1) { A.toast('至少保留一个奖励分档', 'err'); return; }
+          rewardTiers = readRewardTierRows();
+          var index = Number(remove.getAttribute('data-remove-reward-tier'));
+          rewardTiers.splice(index, 1);
+          if (index === rewardTiers.length) rewardTiers[rewardTiers.length - 1].maxPoints = null;
+          rewardRows.innerHTML = rewardTierRows();
+        });
+        document.getElementById('addRewardTier').addEventListener('click', function () {
+          rewardTiers = readRewardTierRows();
+          var last = rewardTiers[rewardTiers.length - 1];
+          if (last.maxPoints !== null) { A.toast('最后一档需留空作为无上限分档', 'err'); return; }
+          var previousLimit = rewardTiers.length > 1 ? Number(rewardTiers[rewardTiers.length - 2].maxPoints) : 0;
+          last.maxPoints = Math.max(1000, previousLimit + 1);
+          rewardTiers.push({ maxPoints: null, minPercent: 0, maxPercent: 0 });
+          rewardRows.innerHTML = rewardTierRows();
+        });
+      }
     });
   });
 

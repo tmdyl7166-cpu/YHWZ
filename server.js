@@ -187,7 +187,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       // static public
-      if (['/site.css', '/site.js', '/member.css', '/member.js', '/analytics.js', '/favicon.svg'].includes(pathname)) {
+      if (['/site.css', '/site.js', '/member.css', '/member.js', '/analytics.js', '/news-ticker.js', '/favicon.svg'].includes(pathname)) {
         const file = path.join(PUBLIC_DIR, pathname.slice(1));
         if (sendFile(req, res, file, 'no-cache')) return;
       }

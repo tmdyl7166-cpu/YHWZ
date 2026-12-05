@@ -172,7 +172,8 @@
             return x.unit_points ? count + ' ratings × ' + Number(x.unit_points) + ' = ' + Number(x.points) : count + ' rating(s)';
           }
         },
-        { label: '积分（扣除 / 返还）', render: function (x) { return x.cycle_id ? (Number(x.points) + ' / ' + Number(x.reward_points)) : Number(x.points); } },
+        { label: '扣除 / 本金+额外返还', render: function (x) { return x.cycle_id ? Number(x.points) + ' / ' + Number(x.points) + ' + ' + Number(x.bonus_points || 0) + ' (' + Number(x.bonus_percent || 0) + '%)' : Number(x.points); } },
+        { label: '预计 / 实际总返还', render: function (x) { return x.cycle_id ? Number(x.reward_points) : (x.status === 'approved' ? Number(x.reward_points) : '—'); } },
         { label: '说明', render: function (x) { return esc(x.detail || x.review_note || ''); } },
         { label: '状态', render: function (x) { return esc(x.cycle_id && x.status === 'pending' ? '本轮待自动返还' : ({ pending: '待审核', approved: '已自动返还', rejected: '已驳回' })[x.status] || x.status); } },
         {
@@ -533,6 +534,145 @@
     load();
   }
 
+  function renderActivationRequests(root) {
+    A.setHeader('赠分积分明细', '查看会员赠分申请、扣除积分、本金、随机奖励与结算结果');
+    A.renderTopbarActions(
+      '<button class="btn btn-ghost btn-sm" id="btnMemberList">会员列表</button> ' +
+      '<button class="btn btn-ghost btn-sm" id="btnSuccessEvents">喜讯管理</button>'
+    );
+    document.getElementById('btnMemberList').addEventListener('click', function () { location.hash = '#/members'; });
+    document.getElementById('btnSuccessEvents').addEventListener('click', function () { location.hash = '#/members/success'; });
+    var status = 'all';
+    var query = '';
+
+    function load() {
+      A.api('GET', '/api/activation-requests?status=' + encodeURIComponent(status) + '&q=' + encodeURIComponent(query))
+        .then(function (result) {
+          var items = result.items || [];
+          root.innerHTML = '<div class="panel"><div class="panel-head"><h2>赠分申请明细</h2><span class="small muted">最多显示最近 200 条；查看列表会写入审计日志</span></div>' +
+            '<div class="toolbar"><input id="activationSearch" placeholder="搜索用户名、昵称或申请编号" value="' + esc(query) + '">' +
+            '<select id="activationStatus"><option value="all"' + (status === 'all' ? ' selected' : '') + '>全部状态</option>' +
+            '<option value="pending"' + (status === 'pending' ? ' selected' : '') + '>待结算 / 待审核</option>' +
+            '<option value="approved"' + (status === 'approved' ? ' selected' : '') + '>已结算 / 已通过</option>' +
+            '<option value="rejected"' + (status === 'rejected' ? ' selected' : '') + '>已驳回</option></select>' +
+            '<button class="btn btn-ghost btn-sm" id="activationSearchBtn">查询</button></div>' +
+            A.table([
+              { label: '时间', width: '145px', render: function (item) { return fmt(item.created_at); } },
+              { label: '会员', render: function (item) { return '<button class="link-btn" type="button" data-member-detail="' + Number(item.member_id) + '">' + esc(item.nickname || item.username) + '</button><div class="cell-sub">' + esc(item.username) + ' · 申请 #' + Number(item.id) + '</div>'; } },
+              { label: '类别 / 评价', render: function (item) { return esc(item.category) + '<div class="cell-sub">' + esc((item.ratings || []).join('、')) + '</div>'; } },
+              { label: 'TimeID', width: '90px', render: function (item) { return item.cycle_id ? Number(item.cycle_id) : '人工审核'; } },
+              { label: '扣除积分', width: '95px', render: function (item) { return '<b>' + Number(item.points) + '</b>'; } },
+              { label: '额外奖励', width: '115px', render: function (item) { return '+' + Number(item.bonus_points || 0) + ' (' + Number(item.bonus_percent || 0) + '%)'; } },
+              { label: '总返还', width: '115px', render: function (item) { return item.cycle_id ? (item.status === 'pending' ? '预计 ' : '已返还 ') + Number(item.reward_points) : (item.status === 'approved' ? Number(item.reward_points) : '—'); } },
+              { label: '状态', width: '110px', render: function (item) { return esc(item.cycle_id && item.status === 'pending' ? '周期待结算' : ({ pending: '待审核', approved: item.cycle_id ? '已自动返还' : '已通过', rejected: '已驳回' })[item.status] || item.status); } },
+              { label: '操作', width: '110px', render: function (item) {
+                if (!result.permissions.write || item.cycle_id || item.status !== 'pending') return '—';
+                return '<button class="link-btn" type="button" data-review="approved" data-id="' + Number(item.id) + '" data-member="' + Number(item.member_id) + '">批准</button>' +
+                  '<button class="link-btn danger" type="button" data-review="rejected" data-id="' + Number(item.id) + '" data-member="' + Number(item.member_id) + '">驳回</button>';
+              } }
+            ], items, { emptyTitle: '暂无赠分申请' }) + '</div>';
+          root.querySelector('#activationSearchBtn').addEventListener('click', function () {
+            query = root.querySelector('#activationSearch').value.trim();
+            status = root.querySelector('#activationStatus').value;
+            load();
+          });
+          root.querySelector('#activationSearch').addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') root.querySelector('#activationSearchBtn').click();
+          });
+          root.querySelector('#activationStatus').addEventListener('change', function () {
+            status = this.value;
+            load();
+          });
+          A.$$('[data-member-detail]', root).forEach(function (button) {
+            button.addEventListener('click', function () { detailModal(Number(button.getAttribute('data-member-detail')), load); });
+          });
+          A.$$('[data-review]', root).forEach(function (button) {
+            button.addEventListener('click', function () {
+              var decision = button.getAttribute('data-review');
+              var requestId = Number(button.getAttribute('data-id'));
+              var memberId = Number(button.getAttribute('data-member'));
+              A.confirm(decision === 'approved' ? '批准并发放这条申请？' : '驳回这条申请？', decision !== 'approved')
+                .then(function (confirmed) {
+                  if (!confirmed) return;
+                  A.api('POST', '/api/members/' + memberId + '/activation-requests/' + requestId + '/review', { decision: decision })
+                    .then(function () { A.toast(decision === 'approved' ? '申请已批准' : '申请已驳回', 'ok'); load(); })
+                    .catch(function (error) { A.toast(error.message, 'err'); });
+                });
+            });
+          });
+        })
+        .catch(function (error) { root.innerHTML = '<div class="panel"><div class="panel-body">' + esc(error.message) + '</div></div>'; });
+    }
+    load();
+  }
+
+  function renderSuccessEvents(root) {
+    A.setHeader('喜讯管理', '仅发布已核实且相关人员同意公开的匿名喜讯；30 天后自动从前台轮播中移除');
+    A.renderTopbarActions(
+      '<button class="btn btn-ghost btn-sm" id="btnMemberList">会员列表</button> ' +
+      '<button class="btn btn-ghost btn-sm" id="btnActivationRecords">赠分明细</button> ' +
+      (A.can('members', 'write') ? '<button class="btn btn-primary btn-sm" id="btnAddSuccess">+ 添加喜讯</button>' : '')
+    );
+    document.getElementById('btnMemberList').addEventListener('click', function () { location.hash = '#/members'; });
+    document.getElementById('btnActivationRecords').addEventListener('click', function () { location.hash = '#/members/activations'; });
+
+    function load() {
+      A.api('GET', '/api/member-success-events').then(function (result) {
+        root.innerHTML = '<div class="notice" style="margin-bottom:16px">前台只显示管理员登记的匿名匹配或婚讯。不要填入真实姓名、联系方式等个人信息；添加前须确认事件真实并取得公开同意。</div>' +
+          '<div class="panel">' + A.table([
+            { label: '类型', width: '100px', render: function (item) { return item.event_type === 'married' ? '婚讯' : '配对成功'; } },
+            { label: '匿名展示内容', key: 'public_label' },
+            { label: '创建时间', width: '150px', render: function (item) { return fmt(item.created_at); } },
+            { label: '前台到期', width: '150px', render: function (item) { return fmt(item.expires_at); } },
+            { label: '登记管理员', width: '120px', key: 'created_by' },
+            { label: '操作', width: '80px', render: function (item) {
+              return result.permissions.write ? '<button class="link-btn danger" type="button" data-delete-success="' + Number(item.id) + '">删除</button>' : '—';
+            } }
+          ], result.items || [], { emptyTitle: '暂无已核实喜讯' }) + '</div>';
+        A.$$('[data-delete-success]', root).forEach(function (button) {
+          button.addEventListener('click', function () {
+            A.confirm('删除该喜讯并立即从前台轮播移除？', true).then(function (confirmed) {
+              if (!confirmed) return;
+              A.api('DELETE', '/api/member-success-events/' + button.getAttribute('data-delete-success'))
+                .then(function () { A.toast('喜讯已删除', 'ok'); load(); })
+                .catch(function (error) { A.toast(error.message, 'err'); });
+            });
+          });
+        });
+      }).catch(function (error) { root.innerHTML = '<div class="panel"><div class="panel-body">' + esc(error.message) + '</div></div>'; });
+    }
+
+    var add = document.getElementById('btnAddSuccess');
+    if (add) add.addEventListener('click', function () {
+      A.modal({
+        title: '登记匿名喜讯',
+        body: '<div class="form-grid">' +
+          '<div class="field"><label>喜讯类型</label><select id="successType"><option value="matched">配对成功</option><option value="married">结婚</option></select></div>' +
+          '<div class="field full"><label>匿名展示内容</label><input id="successLabel" maxlength="60" placeholder="例如：一对来自上海的会员"></div>' +
+          '<p class="small muted full">请勿填写真实姓名或联系方式。登记内容会在前台随机轮播 30 天。</p>' +
+          '<label class="checkbox full"><input type="checkbox" id="successConsent"> 我确认该消息真实，且相关人员已同意匿名公开</label>' +
+          '</div>',
+        buttons: [
+          { label: '取消' },
+          { label: '保存并发布', className: 'btn-primary', onClick: function (close, body) {
+            var payload = {
+              eventType: body.querySelector('#successType').value,
+              publicLabel: body.querySelector('#successLabel').value.trim(),
+              consentConfirmed: body.querySelector('#successConsent').checked
+            };
+            A.api('POST', '/api/member-success-events', payload).then(function () {
+              close();
+              A.toast('喜讯已登记并发布', 'ok');
+              load();
+            }).catch(function (error) { A.toast(error.message, 'err'); });
+            return false;
+          } }
+        ]
+      });
+    });
+    load();
+  }
+
   /* ---------------- 列表 ---------------- */
   var filter = { q: '', status: '' };
 
@@ -541,12 +681,24 @@
       renderBindingRequests(root);
       return;
     }
+    if (params[0] === 'activations') {
+      renderActivationRequests(root);
+      return;
+    }
+    if (params[0] === 'success') {
+      renderSuccessEvents(root);
+      return;
+    }
     A.setHeader('会员管理', '会员账号、等级与活跃值；活跃值只能由管理员调整，不涉及充值提现');
     A.renderTopbarActions(
       '<button class="btn btn-ghost btn-sm" id="btnBindingRequests">绑定审核</button> ' +
+      '<button class="btn btn-ghost btn-sm" id="btnActivationRecords">赠分明细</button> ' +
+      '<button class="btn btn-ghost btn-sm" id="btnSuccessEvents">喜讯管理</button> ' +
       (A.can('members', 'write') ? '<button class="btn btn-ghost btn-sm" id="btnBindingConfigTop">绑定表单设置</button>' : '')
     );
     document.getElementById('btnBindingRequests').addEventListener('click', function () { location.hash = '#/members/bindings'; });
+    document.getElementById('btnActivationRecords').addEventListener('click', function () { location.hash = '#/members/activations'; });
+    document.getElementById('btnSuccessEvents').addEventListener('click', function () { location.hash = '#/members/success'; });
     var configTop = document.getElementById('btnBindingConfigTop');
     if (configTop) configTop.addEventListener('click', bindingConfigModal);
 

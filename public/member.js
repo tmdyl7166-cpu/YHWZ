@@ -175,11 +175,27 @@
     var timeId = $('[data-time-id]');
     var timeRemaining = $('[data-time-remaining]');
     var giftTotal = $('[data-gift-total]');
+    var rewardEstimate = $('[data-reward-estimate]');
+    var rewardTiers = JSON.parse(activationForm.getAttribute('data-reward-tiers') || '[]');
 
     function updateGiftTotal() {
       var unitPoints = Number(activationForm.elements.points.value);
       var total = Number.isInteger(unitPoints) && unitPoints > 0 ? unitPoints * selectedRatings.length : 0;
       giftTotal.textContent = 'Total debit: ' + total.toLocaleString() + ' credits';
+      if (!total || !rewardTiers.length) {
+        rewardEstimate.textContent = '';
+        return;
+      }
+      var tier = rewardTiers.filter(function (item) { return item.maxPoints === null || total <= item.maxPoints; })[0];
+      if (!tier) {
+        rewardEstimate.textContent = 'Reward estimate unavailable; refresh the page and try again.';
+        return;
+      }
+      var minimum = Math.floor(total * tier.minPercent / 100);
+      var maximum = Math.floor(total * tier.maxPercent / 100);
+      rewardEstimate.textContent = 'Estimated extra bonus: ' + tier.minPercent + '-' + tier.maxPercent +
+        '% (' + minimum.toLocaleString() + '-' + maximum.toLocaleString() +
+        ' credits). The server selects the exact percentage when you submit.';
     }
 
     function updateTimeId() {
@@ -265,8 +281,12 @@
         unitPoints: unitPoints,
         detail: detailInput.value.trim()
       }).then(function (result) {
-        flash(activationForm, result.request.points + ' credits debited. TimeID ' + result.request.cycle_id + ' will settle automatically.', true);
-        setTimeout(function () { location.reload(); }, 600);
+        var request = result.request;
+        flash(activationForm, request.points.toLocaleString() + ' credits debited; expected return after TimeID ' +
+          request.cycle_id + ': ' + request.points.toLocaleString() + ' principal + ' +
+          request.bonus_points.toLocaleString() + ' bonus (' + request.bonus_percent +
+          '%) = ' + request.reward_points.toLocaleString() + ' credits.', true);
+        setTimeout(function () { location.reload(); }, 1600);
       }).catch(function (err) {
         flash(activationForm, err.message);
         btn.disabled = false;
