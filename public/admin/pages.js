@@ -183,46 +183,56 @@
     A.renderTopbarActions('<a class="btn btn-ghost btn-sm" href="/" target="_blank" rel="noopener">打开前台 ↗</a>');
     A.api('GET', '/api/stats').then(function (r) {
       var c = r.counts;
-      var cards = [
-        { label: '页面总数', value: c.pages, foot: c.published + ' 个已发布' },
-        { label: '待发布变更', value: c.drafts, foot: c.drafts ? '建议尽快发布' : '内容已同步' },
-        { label: '会员', value: c.members, foot: c.members_active + ' 个正常 · 活跃值 ' + c.points_total },
-        { label: '表单留言', value: c.leads, foot: c.unread ? c.unread + ' 条未读' : '全部已读' }
-      ];
+      var cards = [];
+      if (A.can('pages')) {
+        cards.push({ label: '页面总数', value: c.pages, foot: c.published + ' 个已发布' });
+        cards.push({ label: '待发布变更', value: c.drafts, foot: c.drafts ? '建议尽快发布' : '内容已同步' });
+      }
+      if (A.can('members')) cards.push({ label: '会员', value: c.members, foot: c.members_active + ' 个正常 · 活跃值 ' + c.points_total });
+      if (A.can('forms')) cards.push({ label: '表单留言', value: c.leads, foot: c.unread ? c.unread + ' 条未读' : '全部已读' });
       var html = '<div class="stat-grid">' + cards.map(function (x) {
         return '<div class="stat-card"><div class="label">' + esc(x.label) + '</div><div class="value">' + x.value + '</div><div class="foot">' + esc(x.foot) + '</div></div>';
       }).join('') + '</div>';
 
       html += '<div class="dash-grid">';
-      // quick actions + recent
-      html += '<div class="panel"><div class="panel-head"><h2>快速开始</h2><a class="link-btn" href="#/pages">全部页面</a></div><div class="quick-grid">' +
-        '<button class="quick-card" data-go="#/pages/new"><b>新建页面</b><span>空白页，自由编排区块</span></button>' +
-        '<button class="quick-card" data-go="#/media"><b>上传图片 / 视频</b><span>用于横幅、卡片与视频区块</span></button>' +
-        '<button class="quick-card" data-go="#/banners"><b>更换首页横幅</b><span>Banner 图文与排序</span></button>' +
-        '<button class="quick-card" data-go="#/publish"><b>发布与回滚</b><span>草稿确认后再对外生效</span></button>' +
-        '</div><div class="panel-head" style="border-top:1px solid #e4e7ec"><h2>最近编辑</h2></div>' +
-        '<div class="table-wrap"><table class="table"><tbody>' +
-        (r.recent.length ? r.recent.map(function (p) {
-          return '<tr><td><a class="cell-title" href="#/pages/' + p.id + '">' + esc(p.title) + '</a><div class="cell-sub">/' + esc(p.slug) + '</div></td>' +
-            '<td style="width:90px">' + (p.status === 'published' ? '<span class="badge ok">已发布</span>' : p.status === 'offline' ? '<span class="badge">已下线</span>' : '<span class="badge warn">草稿</span>') + '</td>' +
-            '<td class="small muted" style="width:130px">' + esc(String(p.updated_at || '').slice(0, 16).replace('T', ' ')) + '</td></tr>';
-        }).join('') : '<tr><td class="muted">暂无页面</td></tr>') +
-        '</tbody></table></div></div>';
+      var quick = [];
+      if (A.can('pages', 'write')) quick.push('<button class="quick-card" data-go="#/pages/new"><b>新建页面</b><span>空白页，自由编排区块</span></button>');
+      if (A.can('media', 'write')) quick.push('<button class="quick-card" data-go="#/media"><b>上传图片 / 视频</b><span>用于横幅、卡片与视频区块</span></button>');
+      if (A.can('banners', 'write')) quick.push('<button class="quick-card" data-go="#/banners"><b>更换首页横幅</b><span>Banner 图文与排序</span></button>');
+      if (A.can('publish', 'write')) quick.push('<button class="quick-card" data-go="#/publish"><b>发布与回滚</b><span>草稿确认后再对外生效</span></button>');
+      if (quick.length || A.can('pages')) {
+        html += '<div class="panel">';
+        if (quick.length) {
+          html += '<div class="panel-head"><h2>快速开始</h2>' + (A.can('pages') ? '<a class="link-btn" href="#/pages">全部页面</a>' : '') + '</div><div class="quick-grid">' + quick.join('') + '</div>';
+        }
+        if (A.can('pages')) {
+          html += '<div class="panel-head" style="border-top:1px solid #e4e7ec"><h2>最近编辑</h2></div>' +
+            '<div class="table-wrap"><table class="table"><tbody>' +
+            (r.recent.length ? r.recent.map(function (p) {
+              return '<tr><td><a class="cell-title" href="#/pages/' + p.id + '">' + esc(p.title) + '</a><div class="cell-sub">/' + esc(p.slug) + '</div></td>' +
+                '<td style="width:90px">' + (p.status === 'published' ? '<span class="badge ok">已发布</span>' : p.status === 'offline' ? '<span class="badge">已下线</span>' : '<span class="badge warn">草稿</span>') + '</td>' +
+                '<td class="small muted" style="width:130px">' + esc(String(p.updated_at || '').slice(0, 16).replace('T', ' ')) + '</td></tr>';
+            }).join('') : '<tr><td class="muted">暂无页面</td></tr>') + '</tbody></table></div>';
+        }
+        html += '</div>';
+      }
 
-      // right column
-      html += '<div style="display:flex;flex-direction:column;gap:16px">';
-      html += '<div class="panel"><div class="panel-head"><h2>最新留言</h2><a class="link-btn" href="#/forms">查看全部</a></div><div class="panel-body" style="padding:8px 20px 16px">' +
+      var right = '';
+      if (A.can('forms')) {
+        right += '<div class="panel"><div class="panel-head"><h2>最新留言</h2><a class="link-btn" href="#/forms">查看全部</a></div><div class="panel-body" style="padding:8px 20px 16px">' +
         (r.leads.length ? '<ul class="timeline">' + r.leads.map(function (l) {
           var d = {};
           try { d = JSON.parse(l.data); } catch (e) {}
           return '<li><span class="dot"></span><div><b>' + esc(d.name || '访客') + '</b> · ' + esc(d.phone || '未留电话') + '<div class="small muted">' + esc(d.need || l.form_name || '') + '</div></div><time>' + esc(String(l.created_at).slice(5, 16).replace('T', ' ')) + '</time></li>';
         }).join('') + '</ul>' : '<p class="muted small">还没有收到留言</p>') + '</div></div>';
+      }
 
-      html += '<div class="panel"><div class="panel-head"><h2>发布记录</h2><a class="link-btn" href="#/publish">发布中心</a></div><div class="panel-body" style="padding:8px 20px 16px">' +
+      if (A.can('publish') || A.can('audit')) right += '<div class="panel"><div class="panel-head"><h2>发布记录</h2>' + (A.can('publish') ? '<a class="link-btn" href="#/publish">发布中心</a>' : '') + '</div><div class="panel-body" style="padding:8px 20px 16px">' +
         (r.publishLog.length ? '<ul class="timeline">' + r.publishLog.map(function (l) {
           return '<li><span class="dot"></span><div><b>' + esc(l.note || l.kind) + '</b><div class="small muted">' + esc(l.username || 'system') + '</div></div><time>' + esc(String(l.created_at).slice(5, 16).replace('T', ' ')) + '</time></li>';
         }).join('') + '</ul>' : '<p class="muted small">暂无发布记录</p>') + '</div></div>';
-      html += '</div></div>';
+      if (right) html += '<div style="display:flex;flex-direction:column;gap:16px">' + right + '</div>';
+      html += '</div>';
 
       root.innerHTML = html;
       A.$$('[data-go]', root).forEach(function (el) {
@@ -239,8 +249,14 @@
   var pageFilter = { q: '', column: '', status: '' };
 
   A.route('pages', function (params, root) {
-    if (params && params[0] === 'new') { newPage(); return; }
-    if (params && params[0]) { openEditor(params[0], root); return; }
+    if (params && params[0] === 'new') {
+      if (!A.can('pages', 'write')) { A.setHeader('无权操作', '当前账号没有页面管理权限'); root.innerHTML = A.empty('未授权', '请联系超级管理员调整账号权限'); return; }
+      newPage(); return;
+    }
+    if (params && params[0]) {
+      if (!A.can('pages', 'write')) { A.setHeader('无权操作', '当前账号没有页面编辑权限'); root.innerHTML = A.empty('未授权', '请联系超级管理员调整账号权限'); return; }
+      openEditor(params[0], root); return;
+    }
 
     A.setHeader('页面管理', '新建、编辑、发布与下线页面');
     A.renderTopbarActions(A.can('pages', 'write') ? '<button class="btn btn-primary btn-sm" id="btnNewPage">+ 新建页面</button>' : '');
@@ -281,8 +297,9 @@
           { label: '更新时间', width: '150px', render: function (r) { return '<span class="small muted">' + esc(String(r.updated_at || '').slice(0, 16).replace('T', ' ')) + '</span>'; } },
           {
             label: '', cls: 'actions', render: function (r) {
-              var acts = '<a class="link-btn" href="#/pages/' + r.id + '">编辑</a>';
-              acts += '<a class="link-btn" href="/preview/p/' + r.id + '" target="_blank" rel="noopener">预览</a>';
+              var acts = '';
+              if (A.can('pages', 'write')) acts += '<a class="link-btn" href="#/pages/' + r.id + '">编辑</a>';
+              if (A.can('publish')) acts += '<a class="link-btn" href="/preview/p/' + r.id + '" target="_blank" rel="noopener">预览</a>';
               if (A.can('publish', 'write')) acts += '<button class="link-btn" data-publish="' + r.id + '">发布</button>';
               if (A.can('pages', 'write')) acts += '<button class="link-btn danger" data-del="' + r.id + '">删除</button>';
               return acts;

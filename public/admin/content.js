@@ -18,11 +18,11 @@
           return '<div class="media-item"><div class="media-thumb" style="aspect-ratio:16/9">' +
             (b.image_url ? '<img src="' + esc(b.image_url) + '" alt="">' : '<span class="filetag">未设置图片</span>') + '</div>' +
             '<div class="media-info"><b>' + esc(b.title || '(无标题)') + '</b><span>' + esc(b.link_url || '无跳转') + ' · 排序 ' + b.sort_order + ' · ' + (b.visible ? '显示' : '隐藏') + '</span></div>' +
-            '<div class="media-ops">' +
+            (A.can('banners', 'write') ? '<div class="media-ops">' +
             '<button data-edit="' + b.id + '">编辑</button>' +
             '<button data-move="' + b.id + '" data-dir="up">上移</button>' +
             '<button data-move="' + b.id + '" data-dir="down">下移</button>' +
-            '<button data-del="' + b.id + '">删除</button></div></div>';
+            '<button data-del="' + b.id + '">删除</button></div>' : '') + '</div>';
         }).join('') + '</div>';
         if (!r.items.length) html = A.empty('还没有 Banner', '上传一张横幅图，开始搭建首页');
         root.innerHTML = html;
@@ -112,13 +112,13 @@
     root.innerHTML =
       '<div class="tabs"><button class="tab' + (mediaTab === 'image' ? ' is-active' : '') + '" data-tab="image">图片</button>' +
       '<button class="tab' + (mediaTab === 'video' ? ' is-active' : '') + '" data-tab="video">视频</button></div>' +
-      '<div class="upload-drop" id="dropZone">' +
+      (A.can('media', 'write') ? '<div class="upload-drop" id="dropZone">' +
       '<div style="font-size:22px;margin-bottom:6px">⇪</div>' +
       '<div><b>点击或拖拽文件到这里上传</b></div>' +
       '<div class="small">图片支持 jpg / png / webp / gif / svg / avif（≤12MB）；视频支持 mp4 / webm / mov（≤300MB）</div>' +
       '<div class="upload-progress" id="upProgress"><i></i></div>' +
       '<input type="file" id="fileInput" multiple hidden>' +
-      '</div>' +
+      '</div>' : '') +
       '<div class="toolbar"><span class="grow"></span><span class="small muted" id="mediaCount"></span></div>' +
       '<div class="media-grid" id="mediaGrid">' + A.loading() + '</div>';
 
@@ -133,12 +133,14 @@
       });
     });
 
-    A.$('#dropZone', root).addEventListener('click', function () { input.click(); });
-    input.addEventListener('change', function () { upload(input.files); input.value = ''; });
-    var dz = A.$('#dropZone', root);
-    ['dragenter', 'dragover'].forEach(function (ev) { dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add('is-over'); }); });
-    ['dragleave', 'drop'].forEach(function (ev) { dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.remove('is-over'); }); });
-    dz.addEventListener('drop', function (e) { if (e.dataTransfer.files.length) upload(e.dataTransfer.files); });
+    if (A.can('media', 'write')) {
+      A.$('#dropZone', root).addEventListener('click', function () { input.click(); });
+      input.addEventListener('change', function () { upload(input.files); input.value = ''; });
+      var dz = A.$('#dropZone', root);
+      ['dragenter', 'dragover'].forEach(function (ev) { dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add('is-over'); }); });
+      ['dragleave', 'drop'].forEach(function (ev) { dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.remove('is-over'); }); });
+      dz.addEventListener('drop', function (e) { if (e.dataTransfer.files.length) upload(e.dataTransfer.files); });
+    }
 
     function upload(files, replaceId) {
       if (!files || !files.length) return;
@@ -186,11 +188,11 @@
             '<div class="media-info"><b title="' + esc(m.title) + '">' + esc(m.title || '未命名') + '</b><span>' + (m.size ? (m.size / 1024 / 1024).toFixed(2) + ' MB' : esc(m.mime || '')) + '</span></div>' +
             '<div class="media-ops">' +
             '<button data-copy="' + esc(m.url) + '">复制地址</button>' +
-            '<button data-edit="' + m.id + '">编辑</button>' +
+            (A.can('media', 'write') ? '<button data-edit="' + m.id + '">编辑</button>' +
             (m.type === 'image' ? '<button data-replace="' + m.id + '">替换</button>' : '<button data-replace="' + m.id + '">替换文件</button>') +
             '<button data-move="' + m.id + '" data-dir="up">↑</button>' +
             '<button data-move="' + m.id + '" data-dir="down">↓</button>' +
-            '<button data-del="' + m.id + '">删除</button>' +
+            '<button data-del="' + m.id + '">删除</button>' : '') +
             '</div></div>';
         }).join('');
 
@@ -279,7 +281,9 @@
           { label: '状态', width: '90px', render: function (x) { return x.visible ? '<span class="badge ok">显示</span>' : '<span class="badge">隐藏</span>'; } },
           {
             label: '', cls: 'actions', render: function (x) {
-              return '<button class="link-btn" data-edit="' + x.id + '">编辑</button><button class="link-btn danger" data-del="' + x.id + '">删除</button>';
+              return A.can('links', 'write')
+                ? '<button class="link-btn" data-edit="' + x.id + '">编辑</button><button class="link-btn danger" data-del="' + x.id + '">删除</button>'
+                : '';
             }
           }
         ], r.items, { emptyTitle: '还没有链接' }) + '</div>';
@@ -353,7 +357,9 @@
             { label: '状态', width: '90px', render: function (x) { return x.visible ? '<span class="badge ok">启用</span>' : '<span class="badge">停用</span>'; } },
             {
               label: '', cls: 'actions', render: function (x) {
-                return '<button class="link-btn" data-edit="' + x.id + '">编辑</button><button class="link-btn danger" data-del="' + x.id + '">删除</button>';
+                return A.can('components', 'write')
+                  ? '<button class="link-btn" data-edit="' + x.id + '">编辑</button><button class="link-btn danger" data-del="' + x.id + '">删除</button>'
+                  : '';
               }
             }
           ], r.items, { emptyTitle: '还没有组件' }) + '</div>';
@@ -540,7 +546,7 @@
           { label: '字段数', width: '90px', render: function (x) { var f = []; try { f = JSON.parse(x.fields || '[]'); } catch (e) {} return f.length; } },
           { label: '提交按钮', width: '120px', render: function (x) { return esc(x.submit_text); } },
           { label: '成功提示', render: function (x) { return '<span class="small muted">' + esc(x.success_text) + '</span>'; } },
-          { label: '', cls: 'actions', render: function (x) { return '<button class="link-btn" data-edit="' + x.id + '">编辑</button><button class="link-btn danger" data-del="' + x.id + '">删除</button>'; } }
+          { label: '', cls: 'actions', render: function (x) { return A.can('forms', 'write') ? '<button class="link-btn" data-edit="' + x.id + '">编辑</button><button class="link-btn danger" data-del="' + x.id + '">删除</button>' : ''; } }
         ], r.items, { emptyTitle: '还没有表单' }) + '</div>';
 
         A.$$('[data-edit]', body).forEach(function (b) { b.addEventListener('click', function () { editForm(r.items.filter(function (x) { return String(x.id) === b.getAttribute('data-edit'); })[0]); }); });
@@ -635,7 +641,7 @@
           { label: '来源', width: '110px', render: function (x) { return '<span class="badge">' + esc(x.form_name || '表单#' + x.form_id) + '</span>'; } },
           { label: '状态', width: '80px', render: function (x) { return x.is_read ? '<span class="badge">已读</span>' : '<span class="badge warn">未读</span>'; } },
           { label: '时间', width: '140px', render: function (x) { return '<span class="small muted">' + esc(String(x.created_at).slice(0, 16).replace('T', ' ')) + '</span>'; } },
-          { label: '', cls: 'actions', render: function (x) { return '<button class="link-btn" data-view="' + x.id + '">查看</button><button class="link-btn danger" data-del="' + x.id + '">删除</button>'; } }
+          { label: '', cls: 'actions', render: function (x) { return '<button class="link-btn" data-view="' + x.id + '">查看</button>' + (A.can('forms', 'write') ? '<button class="link-btn danger" data-del="' + x.id + '">删除</button>' : ''); } }
         ], r.items, { emptyTitle: '还没有留言', emptyDesc: '前台提交表单后会出现在这里' }) + '</div>';
 
         A.$$('[data-view]', body).forEach(function (b) {
@@ -651,7 +657,7 @@
                 '<div class="meta-row"><span>时间</span><b>' + esc(String(it.created_at).replace('T', ' ').slice(0, 19)) + '</b></div></div>',
               buttons: [{ label: '关闭' }]
             });
-            if (!it.is_read) A.api('POST', '/api/submissions/' + it.id + '/read').then(function () { render(); });
+            if (!it.is_read && A.can('forms', 'write')) A.api('POST', '/api/submissions/' + it.id + '/read').then(function () { render(); });
           });
         });
         A.$$('[data-del]', body).forEach(function (b) {
@@ -681,21 +687,23 @@
       A.api('GET', '/api/admins').then(function (r) {
         var roleMap = {};
         r.roles.forEach(function (x) { roleMap[x.key] = x.label; });
-        root.innerHTML = '<div class="notice" style="margin-bottom:16px">角色权限：<b>超级管理员</b> 全部模块；<b>内容编辑</b> 内容与发布，不含管理员与系统设置；<b>只读查看</b> 仅能浏览。</div>' +
+        root.innerHTML = '<div class="notice" style="margin-bottom:16px">选择预设角色后，可逐项调整该账号的查看与管理权限。权限变更会立即注销该账号的现有会话；超级管理员始终保留全部权限。</div>' +
           '<div class="panel">' + A.table([
             { label: '账号', render: function (x) { return '<span class="cell-title">' + esc(x.username) + '</span><div class="cell-sub">' + esc(x.display_name || '') + '</div>'; } },
             { label: '角色', width: '130px', render: function (x) { return '<span class="badge info">' + esc(roleMap[x.role] || x.role) + '</span>'; } },
+            { label: '已授权模块', render: function (x) { return x.role === 'super' ? '全部模块' : x.permissions.read.map(function (key) { var module = r.modules.filter(function (m) { return m.key === key; })[0]; return module ? esc(module.label) : ''; }).filter(Boolean).join('、') || '无'; } },
             { label: '状态', width: '90px', render: function (x) { return x.status ? '<span class="badge ok">正常</span>' : '<span class="badge danger">停用</span>'; } },
             { label: '最后登录', width: '160px', render: function (x) { return '<span class="small muted">' + esc(x.last_login_at ? String(x.last_login_at).slice(0, 16).replace('T', ' ') : '从未登录') + '</span>'; } },
             {
               label: '', cls: 'actions', render: function (x) {
+                if (!A.can('admins', 'write')) return '';
                 return '<button class="link-btn" data-edit="' + x.id + '">编辑</button><button class="link-btn" data-pwd="' + x.id + '">重置密码</button>' +
                   (x.id === 1 ? '' : '<button class="link-btn danger" data-del="' + x.id + '">删除</button>');
               }
             }
           ], r.items) + '</div>';
 
-        A.$$('[data-edit]', root).forEach(function (b) { b.addEventListener('click', function () { edit(r.items.filter(function (x) { return String(x.id) === b.getAttribute('data-edit'); })[0], roleMap); }); });
+        A.$$('[data-edit]', root).forEach(function (b) { b.addEventListener('click', function () { edit(r.items.filter(function (x) { return String(x.id) === b.getAttribute('data-edit'); })[0], r.roles, r.modules); }); });
         A.$$('[data-pwd]', root).forEach(function (b) {
           b.addEventListener('click', function () {
             var id = b.getAttribute('data-pwd');
@@ -722,25 +730,49 @@
       });
     }
 
-    function edit(item, roleMap) {
+    function edit(item, roles, modules) {
       var isNew = !item;
       item = item || { username: '', display_name: '', role: 'editor', status: 1 };
+      var selectedRole = roles.filter(function (role) { return role.key === item.role; })[0] || roles[0];
+      var selectedPermissions = item.permissions || { read: selectedRole.read, write: selectedRole.write };
+      function permissionsHtml(permissions, roleKey) {
+        return '<div class="panel full" style="grid-column:1/-1"><div class="panel-head"><h3>模块授权</h3></div><div class="panel-body">' +
+          '<p class="small muted">' + (roleKey === 'super' ? '超级管理员始终拥有全部权限。' : '未勾选的模块不会显示在后台菜单中，直接访问对应页面或 API 也会被拒绝。管理权限包含查看权限。') + '</p>' +
+          '<div class="table-wrap"><table class="table"><thead><tr><th>模块</th><th>查看</th><th>管理 / 修改</th></tr></thead><tbody>' +
+          modules.map(function (module) {
+            var read = permissions.read.indexOf(module.key) >= 0;
+            var write = permissions.write.indexOf(module.key) >= 0;
+            var restricted = roleKey === 'super' || module.key === 'admins';
+            return '<tr><td>' + esc(module.label) + (module.key === 'admins' && roleKey !== 'super' ? '（超级管理员专属）' : '') + '</td><td><input type="checkbox" data-module-read="' + esc(module.key) + '"' + (read ? ' checked' : '') + (restricted ? ' disabled' : '') + '></td>' +
+              '<td><input type="checkbox" data-module-write="' + esc(module.key) + '"' + (write ? ' checked' : '') + (!read || restricted ? ' disabled' : '') + '></td></tr>';
+          }).join('') + '</tbody></table></div></div></div>';
+      }
       A.modal({
         title: isNew ? '新建管理员' : '编辑管理员',
+        wide: true,
         body: '<div class="form-grid">' +
           '<div class="field"><label>登录账号</label><input id="aUser" value="' + esc(item.username) + '" ' + (isNew ? '' : 'disabled') + '></div>' +
           '<div class="field"><label>显示名称</label><input id="aName" value="' + esc(item.display_name || '') + '"></div>' +
           (isNew ? '<div class="field"><label>初始密码（至少 8 位）</label><input id="aPwd" type="text"></div>' : '') +
-          '<div class="field"><label>角色</label><select id="aRole">' + Object.keys(roleMap).map(function (k) {
-            return '<option value="' + k + '"' + (item.role === k ? ' selected' : '') + '>' + esc(roleMap[k]) + '</option>';
+          '<div class="field"><label>预设角色</label><select id="aRole">' + roles.map(function (role) {
+            return '<option value="' + esc(role.key) + '"' + (item.role === role.key ? ' selected' : '') + '>' + esc(role.label) + '</option>';
           }).join('') + '</select></div>' +
           '<div class="field"><label class="checkbox"><input type="checkbox" id="aStatus" ' + (item.status ? 'checked' : '') + '> 允许登录</label></div>' +
-          '</div>',
+          '<div id="aPermissions" style="grid-column:1/-1">' + permissionsHtml(selectedPermissions, item.role) + '</div></div>',
         buttons: [
           { label: '取消' },
           {
             label: '保存', className: 'btn-primary', onClick: function (close, body) {
-              var payload = { display_name: body.querySelector('#aName').value, role: body.querySelector('#aRole').value, status: body.querySelector('#aStatus').checked ? 1 : 0 };
+              var roleKey = body.querySelector('#aRole').value;
+              var payload = {
+                display_name: body.querySelector('#aName').value,
+                role: roleKey,
+                status: body.querySelector('#aStatus').checked ? 1 : 0,
+                permissions: {
+                  read: A.$$('[data-module-read]:checked', body).map(function (el) { return el.getAttribute('data-module-read'); }),
+                  write: A.$$('[data-module-write]:checked', body).map(function (el) { return el.getAttribute('data-module-write'); })
+                }
+              };
               if (isNew) {
                 payload.username = body.querySelector('#aUser').value.trim();
                 payload.password = body.querySelector('#aPwd').value;
@@ -751,14 +783,31 @@
           }
         ]
       });
+      var modalBody = document.querySelector('#modalRoot .modal-mask:last-child .modal-body');
+      if (modalBody) {
+        modalBody.addEventListener('change', function (event) {
+          var target = event.target;
+          if (target.id === 'aRole') {
+            var role = roles.filter(function (entry) { return entry.key === target.value; })[0];
+            var container = modalBody.querySelector('#aPermissions');
+            container.innerHTML = permissionsHtml({ read: role.read.slice(), write: role.write.slice() }, role.key);
+          } else if (target.hasAttribute('data-module-read')) {
+            var moduleKey = target.getAttribute('data-module-read');
+            var writeBox = modalBody.querySelector('[data-module-write="' + moduleKey + '"]');
+            writeBox.disabled = !target.checked;
+            if (!target.checked) writeBox.checked = false;
+          } else if (target.hasAttribute('data-module-write') && target.checked) {
+            var readBox = modalBody.querySelector('[data-module-read="' + target.getAttribute('data-module-write') + '"]');
+            readBox.checked = true;
+          }
+        });
+      }
     }
 
     var nb = document.getElementById('btnNewAdmin');
     if (nb) nb.addEventListener('click', function () {
       A.api('GET', '/api/admins').then(function (r) {
-        var map = {};
-        r.roles.forEach(function (x) { map[x.key] = x.label; });
-        edit(null, map);
+        edit(null, r.roles, r.modules);
       });
     });
     load();
@@ -770,14 +819,27 @@
   A.route('settings', function (params, root) {
     A.setHeader('系统设置', '站点名称、Logo、SEO、域名与联系方式');
     A.renderTopbarActions('');
+    var canWriteSettings = A.can('settings', 'write');
 
     A.api('GET', '/api/settings').then(function (r) {
       var s = r.settings || {};
       function f(k, label, opts) {
         opts = opts || {};
         var v = s[k] == null ? '' : s[k];
-        if (opts.type === 'textarea') return '<div class="field' + (opts.full ? ' full' : '') + '"><label>' + esc(label) + '</label><textarea data-s="' + k + '" rows="' + (opts.rows || 3) + '">' + esc(v) + '</textarea></div>';
-        return '<div class="field' + (opts.full ? ' full' : '') + '"><label>' + esc(label) + '</label><input data-s="' + k + '" value="' + esc(v) + '"' + (opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '') + '>' + (opts.hint ? '<span class="hint">' + esc(opts.hint) + '</span>' : '') + '</div>';
+        if (opts.type === 'textarea') return '<div class="field' + (opts.full ? ' full' : '') + '"><label>' + esc(label) + '</label><textarea data-s="' + k + '" rows="' + (opts.rows || 3) + '"' + (canWriteSettings ? '' : ' readonly') + '>' + esc(v) + '</textarea></div>';
+        return '<div class="field' + (opts.full ? ' full' : '') + '"><label>' + esc(label) + '</label><input data-s="' + k + '" value="' + esc(v) + '"' + (canWriteSettings ? '' : ' readonly') + (opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '') + '>' + (opts.hint ? '<span class="hint">' + esc(opts.hint) + '</span>' : '') + '</div>';
+      }
+      function packageRow(platform, label, current, accept) {
+        return '<div class="field full"><label>' + label + '</label><div class="row" style="gap:8px;align-items:center">' +
+          (current
+            ? '<a href="' + esc(current) + '" class="small" download>' + esc(current.split('/').pop()) + '</a>'
+            : '<span class="small muted">尚未上传</span>') +
+          (canWriteSettings
+            ? '<input type="file" id="packageFile-' + platform + '" accept="' + accept + '" style="max-width:250px">' +
+              '<button type="button" class="btn btn-ghost btn-sm" data-package-upload="' + platform + '">上传 / 替换</button>' +
+              (current ? '<button type="button" class="btn btn-ghost btn-sm" data-package-delete="' + platform + '">移除</button>' : '')
+            : '') +
+          '</div><span class="hint">' + (platform === 'android' ? '仅支持 APK，最大 500 MB。' : '支持 EXE 或 MSI，最大 500 MB。') + '</span></div>';
       }
       root.innerHTML =
         '<div class="editor-layout"><div style="display:flex;flex-direction:column;gap:16px">' +
@@ -785,7 +847,7 @@
         f('site_name', '网站名称') + f('site_full_name', '网站全名', { hint: '用于弹窗、页脚等正式场合' }) +
         f('site_slogan', '站点标语') +
         f('logo_text', 'Logo 文字') +
-        '<div class="field"><label>Logo 图片地址</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input data-s="logo_url" value="' + esc(s.logo_url || '') + '"><button type="button" class="btn btn-ghost btn-sm" id="logoPick">选择</button></div><span class="hint">留空则使用文字 Logo</span></div>' +
+        '<div class="field"><label>Logo 图片地址</label><div class="row" style="flex-wrap:nowrap;gap:6px"><input data-s="logo_url" value="' + esc(s.logo_url || '') + '"' + (canWriteSettings ? '' : ' readonly') + '>' + (canWriteSettings ? '<button type="button" class="btn btn-ghost btn-sm" id="logoPick">选择</button>' : '') + '</div><span class="hint">留空则使用文字 Logo</span></div>' +
         f('domain', '站点域名', { placeholder: 'https://www.example.com' }) +
         f('theme_color', '主题色', { placeholder: '#1a56ff' }) +
         '</div></div>' +
@@ -799,13 +861,23 @@
         '<div class="panel"><div class="panel-head"><h2>会员与四入口</h2></div><div class="panel-body form-grid">' +
         f('points_label', '积分名称', { hint: '例如：积分 / 成长值 / 云豆' }) +
         f('member_welcome_points', '注册赠送数量', { hint: '0 表示不赠送；积分只能在站内使用' }) +
-        '<div class="field"><label>开放注册</label><select data-s="member_register_open">' +
+        '<div class="field"><label>开放注册</label><select data-s="member_register_open"' + (canWriteSettings ? '' : ' disabled') + '>' +
         '<option value="1"' + (String(s.member_register_open || '1') === '1' ? ' selected' : '') + '>开放（访客可自行注册）</option>' +
         '<option value="0"' + (String(s.member_register_open || '1') === '0' ? ' selected' : '') + '>关闭（仅管理员开通）</option>' +
         '</select></div>' +
         f('support_url', '在线客服地址', { full: true, placeholder: 'https://你的客服系统地址' , hint: '填 https 链接，访客点击 Support 后会跳转到该地址' }) +
         f('live_url', '直播间地址', { full: true, placeholder: 'https://直播页地址', hint: '填 https 链接；会员点击 Live 后会跳转到此地址' }) +
         f('member_notice', '会员页提示语', { type: 'textarea', full: true, rows: 2, hint: '显示在登录页与「我的」顶部，建议写明积分用途与限制' }) +
+        '</div></div>' +
+
+        '<div class="panel"><div class="panel-head"><h2>前台软件下载横幅</h2></div><div class="panel-body form-grid">' +
+        f('download_banner_title', '横幅标题', { full: true, hint: '留空时使用默认标题' }) +
+        '<div class="field"><label>显示横幅</label><select data-s="download_banner_enabled"' + (canWriteSettings ? '' : ' disabled') + '>' +
+        '<option value="1"' + (String(s.download_banner_enabled == null ? '1' : s.download_banner_enabled) === '1' ? ' selected' : '') + '>开启</option>' +
+        '<option value="0"' + (String(s.download_banner_enabled) === '0' ? ' selected' : '') + '>关闭</option></select></div>' +
+        packageRow('windows', 'Windows 安装包', s.download_windows_url, '.exe,.msi') +
+        packageRow('android', 'Android 安装包', s.download_android_url, '.apk') +
+        '<p class="small muted full">安装包存储在本站上传目录，并以附件方式提供下载。上传前请确认文件来源可信且已完成安全检查。</p>' +
         '</div></div>' +
 
         '<div class="panel"><div class="panel-head"><h2>联系方式与私密弹窗</h2></div><div class="panel-body form-grid">' +
@@ -822,7 +894,7 @@
         '</div>' +
 
         '<div class="editor-aside"><div class="panel"><div class="panel-head"><h2>保存</h2></div><div class="aside-actions">' +
-        '<button class="btn btn-primary" id="btnSaveSettings">保存设置</button>' +
+        (canWriteSettings ? '<button class="btn btn-primary" id="btnSaveSettings">保存设置</button>' : '<span class="small muted">当前账号仅可查看设置。</span>') +
         '<a class="btn btn-ghost" href="/" target="_blank" rel="noopener">查看前台效果</a>' +
         '</div><div style="padding:0 16px 16px"><p class="small muted">设置保存后立即生效，无需发布页面。域名用于生成 canonical 与 sitemap。</p></div></div>' +
         '<div class="panel"><div class="panel-head"><h2>SEO 预览</h2></div><div class="panel-body"><div style="border:1px solid #e4e7ec;border-radius:8px;padding:12px"><div style="color:#1a0dab;font-size:15px">' + esc(s.seo_title || '') + '</div><div style="color:#006621;font-size:12px;margin:2px 0">' + esc((s.domain || '') + '/') + '</div><div class="small muted">' + esc(s.seo_description || '') + '</div></div></div></div>' +
@@ -832,6 +904,39 @@
       if (pick) pick.addEventListener('click', function () {
         A.pickMedia({ type: 'image' }).then(function (url) {
           if (url) root.querySelector('[data-s="logo_url"]').value = url;
+        });
+      });
+
+      root.querySelectorAll('[data-package-upload]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          var platform = button.getAttribute('data-package-upload');
+          var input = document.getElementById('packageFile-' + platform);
+          var file = input && input.files && input.files[0];
+          if (!file) { A.toast('请先选择安装包文件', 'err'); return; }
+          var expected = platform === 'android' ? /\.apk$/i : /\.(exe|msi)$/i;
+          if (!expected.test(file.name)) { A.toast('文件扩展名与目标平台不匹配', 'err'); return; }
+          var form = new FormData();
+          form.append('package', file);
+          button.disabled = true;
+          A.api('POST', '/api/downloads/' + platform, form).then(function () {
+            A.toast('安装包已上传并生效', 'ok');
+            A.render();
+          }).catch(function (error) {
+            A.toast(error.message, 'err');
+            button.disabled = false;
+          });
+        });
+      });
+      root.querySelectorAll('[data-package-delete]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          var platform = button.getAttribute('data-package-delete');
+          A.confirm('移除当前 ' + (platform === 'android' ? 'Android' : 'Windows') + ' 安装包？前台将不再显示该下载按钮。', true).then(function (confirmed) {
+            if (!confirmed) return;
+            A.api('DELETE', '/api/downloads/' + platform).then(function () {
+              A.toast('安装包已移除', 'ok');
+              A.render();
+            }).catch(function (error) { A.toast(error.message, 'err'); });
+          });
         });
       });
 

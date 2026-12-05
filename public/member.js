@@ -6,11 +6,13 @@
   function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
 
   function post(path, data) {
+    var payload = Object.assign({}, data || {});
+    if (window.SiteAnalytics) payload.analytics = window.SiteAnalytics.identity();
     return fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
       credentials: 'same-origin',
-      body: JSON.stringify(data || {})
+      body: JSON.stringify(payload)
     }).then(function (res) {
       return res.json().catch(function () { return { ok: false, error: 'Unexpected server response' }; })
         .then(function (json) {
@@ -128,6 +130,39 @@
       var target = tabs.filter(function (x) { return x.getAttribute('data-tab') === m[1]; })[0];
       if (target) target.click();
     }
+  }
+
+  /* ---------- 绑定申请：会员资料仅提交给本站后台审核 ---------- */
+  var bindingDialog = document.getElementById('bindingDialog');
+  var bindingForm = document.getElementById('memberBindingForm');
+  if (bindingDialog && bindingForm) {
+    var openBinding = $('[data-open-binding]');
+    var closeBinding = $('[data-close-binding]', bindingDialog);
+    if (openBinding) openBinding.addEventListener('click', function () { bindingDialog.showModal(); });
+    if (closeBinding) closeBinding.addEventListener('click', function () { bindingDialog.close(); });
+    bindingForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var data = {};
+      $$('[data-binding-field]', bindingForm).forEach(function (field) {
+        data[field.name] = field.value;
+      });
+      var submit = bindingForm.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      flash(bindingForm, 'Submitting for review…', true);
+      post('/api/member/binding-requests', { data: data }).then(function () {
+        bindingDialog.close();
+        var status = $('[data-binding-status]');
+        if (status) {
+          status.textContent = 'Application pending';
+          status.classList.remove('is-rejected', 'is-approved');
+        }
+        if (openBinding) openBinding.remove();
+        toast('Your binding application is awaiting review');
+      }).catch(function (error) {
+        flash(bindingForm, error.message);
+        submit.disabled = false;
+      });
+    });
   }
 
   /* ---------- 激活类别：提交积分赠送申请 ---------- */
@@ -279,8 +314,11 @@
   var logoutBtn = document.getElementById('memberLogout');
   if (logoutBtn) {
     logoutBtn.addEventListener('click', function () {
-      post('/api/member/logout', {}).then(function () { location.href = '/'; })
-        .catch(function () { location.href = '/'; });
+      post('/api/member/logout', {}).then(function () {
+        location.href = '/';
+      }).catch(function () {
+        location.href = '/';
+      });
     });
   }
 })();

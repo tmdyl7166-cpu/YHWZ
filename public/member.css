@@ -97,6 +97,23 @@
 .profile-points { margin: 8px 0 0; display: flex; align-items: baseline; gap: 6px; }
 .profile-points b { font-size: 26px; line-height: 1; }
 .profile-points span { font-size: 12px; opacity: .88; }
+.profile-binding { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; margin-left: auto; }
+.app-body .btn-binding { min-height: 34px; height: auto; padding: 6px 12px; border: 1px solid rgba(255,255,255,.6); background: rgba(255,255,255,.16); color: #fff; }
+.binding-status { color: #fff; font-size: 11px; font-weight: 650; text-align: right; }
+.binding-status.is-approved { color: #d7ffe7; }
+.binding-status.is-rejected { color: #ffe1dc; }
+.binding-review-note { margin: 8px 2px 0; color: #b42318; font-size: 12px; }
+.binding-dialog { width: min(460px, calc(100vw - 28px)); max-height: min(85vh, 720px); padding: 0; border: 0; border-radius: 16px; box-shadow: 0 24px 80px rgba(16,24,40,.28); }
+.binding-dialog::backdrop { background: rgba(16,24,40,.55); backdrop-filter: blur(2px); }
+.binding-dialog form { display: flex; flex-direction: column; gap: 12px; padding: 22px; overflow: auto; }
+.binding-dialog h2 { margin: 0; font-size: 19px; color: #16202e; }
+.binding-dialog-note { margin: 0; color: #667085; font-size: 12px; line-height: 1.55; }
+.binding-fields { display: flex; flex-direction: column; gap: 11px; }
+.binding-fields label { display: flex; flex-direction: column; gap: 5px; color: #344054; font-size: 12.5px; }
+.binding-fields input,.binding-fields select,.binding-fields textarea { box-sizing: border-box; width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #d8dee9; border-radius: 9px; background: #fff; color: #16202e; font: inherit; }
+.binding-fields textarea { min-height: 88px; resize: vertical; }
+.binding-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.binding-dialog .auth-msg { min-height: 0; }
 
 .account-notice {
   margin: 12px 0 0; padding: 10px 12px; border-radius: 10px;
@@ -209,6 +226,8 @@
 @media (max-width: 640px) {
   .entry-grid.entry-cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .activation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .profile-card { flex-wrap: wrap; }
+  .profile-binding { width: 100%; flex-direction: row; align-items: center; justify-content: space-between; margin-left: 66px; }
 }
 
 /* 触屏设备：输入框字号 ≥16px，避免 iOS 聚焦时整页放大 */

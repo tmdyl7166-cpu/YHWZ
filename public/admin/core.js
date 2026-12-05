@@ -251,6 +251,10 @@
 
   /* ---------------- login / shell ---------------- */
   Admin.showLogin = function () {
+    if (Admin.eventSource) {
+      Admin.eventSource.close();
+      Admin.eventSource = null;
+    }
     document.getElementById('app').hidden = true;
     document.getElementById('loginScreen').hidden = false;
   };
@@ -258,6 +262,22 @@
   Admin.showApp = function () {
     document.getElementById('loginScreen').hidden = true;
     document.getElementById('app').hidden = false;
+  };
+
+  Admin.connectEvents = function () {
+    if (!global.EventSource || !Admin.can('notifications')) return;
+    if (Admin.eventSource) Admin.eventSource.close();
+    var source = new global.EventSource('/api/admin/notifications/stream');
+    Admin.eventSource = source;
+    source.addEventListener('analytics', function (event) {
+      document.dispatchEvent(new global.CustomEvent('admin-analytics', { detail: event.data }));
+    });
+    source.addEventListener('notification', function (event) {
+      var notification = {};
+      try { notification = JSON.parse(event.data); } catch (error) { return; }
+      toast(notification.title || '新告警通知', 'warn');
+      document.dispatchEvent(new global.CustomEvent('admin-notification', { detail: notification }));
+    });
   };
 
   Admin.renderSidebar = function () {
@@ -298,10 +318,16 @@
 
   Admin.render = function () {
     var r = Admin.parseHash();
-    var view = Admin.views[r.name] || Admin.views.dashboard;
     Admin.current = r;
     Admin.setActiveNav(r.name);
     var root = document.getElementById('view');
+    if (!Admin.can(r.name)) {
+      Admin.setHeader('无权访问', '该账号未获授权查看此模块');
+      Admin.renderTopbarActions('');
+      root.innerHTML = '<div class="panel"><div class="panel-body"><strong>当前账号没有此模块的查看权限。</strong><p class="muted">如需访问，请联系超级管理员调整账号授权。</p></div></div>';
+      return;
+    }
+    var view = Admin.views[r.name] || Admin.views.dashboard;
     root.innerHTML = Admin.loading();
     try {
       view(r.params, root);
@@ -319,12 +345,16 @@
       Admin.state.settings = r.settings || {};
       document.getElementById('userName').textContent = r.admin.display_name || r.admin.username;
       document.getElementById('avatarText').textContent = (r.admin.display_name || r.admin.username).slice(0, 1).toUpperCase();
-      var roleLabels = { super: '超级管理员', editor: '内容编辑', viewer: '只读查看' };
+      var roleLabels = { super: '超级管理员', editor: '内容编辑', viewer: '只读查看', security: '安全运营', analyst: '数据分析' };
       document.getElementById('userRole').textContent = roleLabels[r.admin.role] || r.admin.role;
       document.getElementById('brandName').textContent = (r.settings && r.settings.site_name) || 'PW Club';
       Admin.renderSidebar();
       Admin.showApp();
-      if (!location.hash) location.hash = '#/dashboard';
+      Admin.connectEvents();
+      if (!location.hash) {
+        var firstModule = Admin.can('dashboard') ? 'dashboard' : ((r.modules[0] && r.modules[0].key) || '');
+        if (firstModule) location.hash = '#/' + firstModule;
+      }
       Admin.render();
       return true;
     }).catch(function () {

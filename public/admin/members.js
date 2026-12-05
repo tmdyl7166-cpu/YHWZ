@@ -190,18 +190,58 @@
         '<div><h4 class="detail-title">活跃值明细</h4>' + pointsTable + '</div>' +
         '<div><h4 class="detail-title">操作记录</h4>' + actionTable + '</div>' +
         '</div>' +
-        '<div style="margin-top:16px"><h4 class="detail-title">激活赠送申请</h4>' + activationTable + '</div>';
+        '<div style="margin-top:16px"><h4 class="detail-title">激活赠送申请</h4>' + activationTable + '</div>' +
+        (A.can('sessions') ? '<div style="margin-top:16px"><h4 class="detail-title">登录会话</h4><div id="memberSessions" class="small muted">正在加载会话…</div></div>' : '');
 
+      var detailButtons = [];
+      if (A.can('members', 'write')) {
+        detailButtons.push(
+          { label: '调整活跃值', onClick: function (close) { close(); adjustModal(mem, function () { detailModal(id, onDone); }); }, keepOpen: false },
+          { label: '重置密码', onClick: function (close) { close(); resetPwdModal(mem, onDone); } },
+          { label: '编辑资料', className: 'btn-primary', onClick: function (close) { close(); editModal(mem, function () { detailModal(id, onDone); }); } }
+        );
+      }
+      detailButtons.push({ label: '关闭' });
       var m = A.modal({
         title: '会员详情',
         wide: true,
         body: body,
-        buttons: [
-          { label: '调整活跃值', onClick: function (close) { close(); adjustModal(mem, function () { detailModal(id, onDone); }); }, keepOpen: false },
-          { label: '重置密码', onClick: function (close) { close(); resetPwdModal(mem, onDone); } },
-          { label: '编辑资料', className: 'btn-primary', onClick: function (close) { close(); editModal(mem, function () { detailModal(id, onDone); }); } }
-        ]
+        buttons: detailButtons
       });
+      if (A.can('sessions')) {
+        var sessionsRoot = m.body.querySelector('#memberSessions');
+        A.api('GET', '/api/members/' + mem.id + '/sessions').then(function (result) {
+          var sessions = result.items || [];
+          var rows = sessions.map(function (session) {
+            return '<tr><td>' + (session.is_current ? '<span class="badge ok">当前请求</span>' : '—') +
+              '<div class="cell-sub">' + fmt(session.created_at) + ' · 到期 ' +
+              fmt(new Date(Number(session.expires_at)).toISOString()) + '</div></td>' +
+              '<td>' + esc(session.ip || 'Unknown') + '</td><td class="small">' + esc(session.user_agent || 'Unknown') + '</td>' +
+              '<td>' + (A.can('sessions', 'write')
+                ? '<button class="link-btn danger" type="button" data-revoke-session="' + esc(session.session_id) + '">注销</button>'
+                : '—') + '</td></tr>';
+          }).join('');
+          sessionsRoot.innerHTML = '<div class="table-wrap"><table class="table"><thead><tr><th>创建 / 到期</th><th>IP</th><th>设备信息</th><th>操作</th></tr></thead><tbody>' +
+            (rows || '<tr><td colspan="4" class="empty">没有有效登录会话</td></tr>') + '</tbody></table></div>';
+          A.$$('[data-revoke-session]', sessionsRoot).forEach(function (button) {
+            button.addEventListener('click', function () {
+              var sessionId = button.getAttribute('data-revoke-session');
+              A.confirm('立即注销该会员的此设备会话？', true).then(function (confirmed) {
+                if (!confirmed) return;
+                A.api('POST', '/api/members/' + mem.id + '/sessions/' + encodeURIComponent(sessionId) + '/revoke', {})
+                  .then(function () {
+                    A.toast('会员会话已注销', 'ok');
+                    m.close();
+                    detailModal(id, onDone);
+                  })
+                  .catch(function (error) { A.toast(error.message, 'err'); });
+              });
+            });
+          });
+        }).catch(function (error) {
+          sessionsRoot.innerHTML = '<span class="text-danger">' + esc(error.message) + '</span>';
+        });
+      }
       m.body.querySelectorAll('[data-activation-decision]').forEach(function (button) {
         button.addEventListener('click', function () {
           var requestId = Number(button.getAttribute('data-activation-id'));
@@ -311,12 +351,204 @@
     render();
   }
 
+  function bindingFieldRow(field) {
+    field = field || {};
+    var type = field.type || 'text';
+    return '<div class="panel-body" data-binding-row style="border-top:1px solid #eef1f6">' +
+      '<div class="form-grid">' +
+      '<div class="field"><label>字段标识</label><input data-binding-key value="' + esc(field.key || '') + '" placeholder="例如 member_code"></div>' +
+      '<div class="field"><label>字段名称</label><input data-binding-label value="' + esc(field.label || '') + '" maxlength="60" placeholder="例如会员编号"></div>' +
+      '<div class="field"><label>字段类型</label><select data-binding-type>' +
+      ['text', 'email', 'tel', 'textarea', 'select'].map(function (value) {
+        return '<option value="' + value + '"' + (type === value ? ' selected' : '') + '>' +
+          ({ text: '单行文本', email: '邮箱', tel: '电话', textarea: '多行文本', select: '下拉选项' })[value] + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="field"><span class="label">是否必填</span><label class="checkbox"><input type="checkbox" data-binding-required ' +
+      (field.required ? 'checked' : '') + '> 必填</label></div>' +
+      '<div class="field full" data-options-wrap style="' + (type === 'select' ? '' : 'display:none') + '">' +
+      '<label>下拉选项（每行一项）</label><textarea data-binding-options rows="3" placeholder="选项一&#10;选项二">' +
+      esc((field.options || []).join('\n')) + '</textarea></div>' +
+      '<div class="field full"><button type="button" class="link-btn danger" data-remove-binding-field>移除此字段</button></div>' +
+      '</div></div>';
+  }
+
+  function bindingConfigModal() {
+    A.api('GET', '/api/member-bindings/config').then(function (result) {
+      var fields = result.fields || [];
+      var modal = A.modal({
+        title: '配置绑定申请表单',
+        wide: true,
+        body: '<p class="small muted">最多 20 个字段；不可配置密码或令牌字段。会员提交的信息将保存并供有会员管理权限的管理员审核。</p>' +
+          '<div id="bindingConfigFields"></div><button type="button" class="btn btn-ghost btn-sm" data-add-binding-field>+ 添加字段</button>',
+        buttons: [
+          { label: '取消' },
+          {
+            label: '保存配置', className: 'btn-primary', onClick: function (close, body) {
+              var payload = [];
+              var invalid = false;
+              A.$$('[data-binding-row]', body).forEach(function (row, index) {
+                var options = row.querySelector('[data-binding-options]').value.split('\n').map(function (value) { return value.trim(); }).filter(Boolean);
+                var item = {
+                  key: row.querySelector('[data-binding-key]').value.trim(),
+                  label: row.querySelector('[data-binding-label]').value.trim(),
+                  type: row.querySelector('[data-binding-type]').value,
+                  required: row.querySelector('[data-binding-required]').checked
+                };
+                if (item.type === 'select') item.options = options;
+                if (!item.key || !item.label) invalid = true;
+                payload.push(item);
+              });
+              if (invalid) { A.toast('请填写每个字段的标识和名称', 'err'); return false; }
+              A.api('PUT', '/api/member-bindings/config', { fields: payload }).then(function () {
+                close();
+                A.toast('绑定表单配置已保存', 'ok');
+              }).catch(function (error) { A.toast(error.message, 'err'); });
+              return false;
+            }
+          }
+        ]
+      });
+      var list = modal.body.querySelector('#bindingConfigFields');
+      function addRow(field) {
+        list.insertAdjacentHTML('beforeend', bindingFieldRow(field));
+      }
+      fields.forEach(addRow);
+      modal.body.querySelector('[data-add-binding-field]').addEventListener('click', function () {
+        addRow({ key: 'field_' + Date.now().toString(36), type: 'text', required: false });
+      });
+      list.addEventListener('change', function (event) {
+        if (event.target.matches('[data-binding-type]')) {
+          event.target.closest('[data-binding-row]').querySelector('[data-options-wrap]').style.display =
+            event.target.value === 'select' ? '' : 'none';
+        }
+      });
+      list.addEventListener('click', function (event) {
+        var remove = event.target.closest('[data-remove-binding-field]');
+        if (remove) remove.closest('[data-binding-row]').remove();
+      });
+    }).catch(function (error) { A.toast(error.message, 'err'); });
+  }
+
+  function bindingRequestModal(id, onDone) {
+    A.api('GET', '/api/member-bindings/' + id).then(function (result) {
+      var request = result.request;
+      var rows = (request.fields || []).map(function (field) {
+        return '<div class="field"><label>' + esc(field.label || field.key) + '</label><div style="white-space:pre-wrap;overflow-wrap:anywhere">' +
+          esc(request.values[field.key] || '—') + '</div></div>';
+      }).join('');
+      var canWrite = A.can('members', 'write');
+      var modal = A.modal({
+        title: '绑定申请详情 · ' + (request.username || ''),
+        wide: true,
+        body: '<p class="small muted">申请时间：' + fmt(request.created_at) + ' · 状态：' +
+          esc(({ pending: '待审核', approved: '已通过', rejected: '已驳回' })[request.status] || request.status) + '</p>' +
+          '<div class="form-grid">' + rows + '</div>' +
+          '<div class="field full"><label>审核备注</label><textarea id="bindingReviewNote" maxlength="500" rows="3">' +
+          esc(request.review_note || '') + '</textarea></div>',
+        buttons: [
+          { label: '关闭' }
+        ]
+      });
+      if (request.status !== 'pending' || !canWrite) return;
+      var footer = modal.mask.querySelector('.modal-foot');
+      [
+        { decision: 'rejected', label: '驳回', className: 'btn-danger' },
+        { decision: 'approved', label: '审核通过', className: 'btn-primary' }
+      ].forEach(function (action) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn ' + action.className;
+        button.textContent = action.label;
+        button.addEventListener('click', function () {
+          button.disabled = true;
+          A.api('POST', '/api/member-bindings/' + id + '/review', {
+            decision: action.decision,
+            reviewNote: modal.body.querySelector('#bindingReviewNote').value.trim()
+          }).then(function () {
+            modal.close();
+            A.toast(action.decision === 'approved' ? '已审核通过' : '申请已驳回', 'ok');
+            if (onDone) onDone();
+          }).catch(function (error) {
+            button.disabled = false;
+            A.toast(error.message, 'err');
+          });
+        });
+        footer.appendChild(button);
+      });
+    }).catch(function (error) { A.toast(error.message, 'err'); });
+  }
+
+  function renderBindingRequests(root) {
+    A.setHeader('绑定申请审核', '查看会员提交的信息并进行审核；打开详情会记录管理员查看审计');
+    A.renderTopbarActions(
+      '<button class="btn btn-ghost btn-sm" id="btnMemberList">会员列表</button> ' +
+      (A.can('members', 'write') ? '<button class="btn btn-primary btn-sm" id="btnBindingConfig">表单设置</button>' : '')
+    );
+    document.getElementById('btnMemberList').addEventListener('click', function () { location.hash = '#/members'; });
+    var configButton = document.getElementById('btnBindingConfig');
+    if (configButton) configButton.addEventListener('click', bindingConfigModal);
+    var status = 'pending';
+    var query = '';
+
+    function load() {
+      var qs = ['status=' + encodeURIComponent(status)];
+      if (query) qs.push('q=' + encodeURIComponent(query));
+      A.api('GET', '/api/member-bindings?' + qs.join('&')).then(function (result) {
+        var items = result.items || [];
+        root.innerHTML = '<div class="panel"><div class="panel-head"><h2>绑定申请</h2><span class="small muted">列表不含申请字段，点击详情后才读取个人信息</span></div>' +
+          '<div class="toolbar"><input id="bindingSearch" placeholder="搜索用户名或昵称" value="' + esc(query) + '">' +
+          '<select id="bindingStatus"><option value="pending"' + (status === 'pending' ? ' selected' : '') + '>待审核</option>' +
+          '<option value="approved"' + (status === 'approved' ? ' selected' : '') + '>已通过</option>' +
+          '<option value="rejected"' + (status === 'rejected' ? ' selected' : '') + '>已驳回</option>' +
+          '<option value="all"' + (status === 'all' ? ' selected' : '') + '>全部</option></select>' +
+          '<button class="btn btn-ghost btn-sm" id="bindingSearchBtn">查询</button></div>' +
+          A.table([
+            { label: '会员', render: function (item) { return '<b>' + esc(item.nickname || item.username) + '</b><div class="cell-sub">' + esc(item.username) + ' · #' + item.member_id + '</div>'; } },
+            { label: '状态', width: '90px', render: function (item) { return esc(({ pending: '待审核', approved: '已通过', rejected: '已驳回' })[item.status] || item.status); } },
+            { label: '提交时间', width: '150px', render: function (item) { return fmt(item.created_at); } },
+            { label: '审核时间', width: '150px', render: function (item) { return fmt(item.reviewed_at); } },
+            { label: '操作', width: '90px', render: function (item) { return '<button class="link-btn" type="button" data-binding-detail="' + Number(item.id) + '">查看详情</button>'; } }
+          ], items, { emptyTitle: '暂无绑定申请' }) + '</div>';
+        root.querySelector('#bindingSearchBtn').addEventListener('click', function () {
+          query = root.querySelector('#bindingSearch').value.trim();
+          status = root.querySelector('#bindingStatus').value;
+          load();
+        });
+        root.querySelector('#bindingSearch').addEventListener('keydown', function (event) {
+          if (event.key === 'Enter') root.querySelector('#bindingSearchBtn').click();
+        });
+        root.querySelector('#bindingStatus').addEventListener('change', function () {
+          status = this.value;
+          load();
+        });
+        A.$$('[data-binding-detail]', root).forEach(function (button) {
+          button.addEventListener('click', function () {
+            bindingRequestModal(Number(button.getAttribute('data-binding-detail')), load);
+          });
+        });
+      }).catch(function (error) {
+        root.innerHTML = '<div class="panel"><div class="panel-body">' + esc(error.message) + '</div></div>';
+      });
+    }
+    load();
+  }
+
   /* ---------------- 列表 ---------------- */
   var filter = { q: '', status: '' };
 
   A.route('members', function (params, root) {
+    if (params[0] === 'bindings') {
+      renderBindingRequests(root);
+      return;
+    }
     A.setHeader('会员管理', '会员账号、等级与活跃值；活跃值只能由管理员调整，不涉及充值提现');
-    A.renderTopbarActions('');
+    A.renderTopbarActions(
+      '<button class="btn btn-ghost btn-sm" id="btnBindingRequests">绑定审核</button> ' +
+      (A.can('members', 'write') ? '<button class="btn btn-ghost btn-sm" id="btnBindingConfigTop">绑定表单设置</button>' : '')
+    );
+    document.getElementById('btnBindingRequests').addEventListener('click', function () { location.hash = '#/members/bindings'; });
+    var configTop = document.getElementById('btnBindingConfigTop');
+    if (configTop) configTop.addEventListener('click', bindingConfigModal);
 
     function load() {
       var qs = [];
@@ -349,10 +581,10 @@
           { label: '最后登录', width: '130px', render: function (m) { return '<span class="small muted">' + fmt(m.last_login_at) + '</span>'; } },
           {
             label: '操作', width: '250px', render: function (m) {
-              var ops = '<button class="link-btn" data-detail="' + m.id + '">详情</button>' +
-                '<button class="link-btn" data-points="' + m.id + '">调整活跃值</button>';
+              var ops = '<button class="link-btn" data-detail="' + m.id + '">详情</button>';
               if (canWrite) {
-                ops += '<button class="link-btn" data-edit="' + m.id + '">编辑</button>' +
+                ops += '<button class="link-btn" data-points="' + m.id + '">调整活跃值</button>' +
+                  '<button class="link-btn" data-edit="' + m.id + '">编辑</button>' +
                   '<button class="link-btn" data-pwd="' + m.id + '">重置密码</button>' +
                   '<button class="link-btn danger" data-del="' + m.id + '">删除</button>';
               }

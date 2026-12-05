@@ -5,6 +5,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const BASE = process.argv[2] || process.env.BASE_URL || 'http://127.0.0.1:8080';
 let pass = 0;
@@ -62,6 +63,20 @@ async function registrationCaptcha() {
   ok('首页仅显示一个全局 Telegram 支持浮窗',
     (home.text.match(/class="floating-cta"/g) || []).length === 1 &&
     home.text.includes('href="https://t.me/sanne1993" target="_blank" rel="noopener noreferrer">Support</a>'));
+  ok('首页加载隐私友好的行为采集脚本', home.text.includes('<script src="/analytics.js" defer></script>'));
+  ok('行为采集脚本可访问', (await req('GET', '/analytics.js')).status === 200);
+  const analyticsVisitorId = '11111111-1111-4111-8111-111111111111';
+  const analyticsSessionId = '22222222-2222-4222-8222-222222222222';
+  const analyticsEvent = await req('POST', '/api/analytics/events', {
+    body: {
+      visitorId: analyticsVisitorId,
+      sessionId: analyticsSessionId,
+      type: 'click',
+      path: '/p/meetups?private=tracking-value',
+      label: 'Call +1 415-555-0132'
+    }
+  });
+  ok('行为事件采集成功且会去除查询参数', analyticsEvent.status === 202);
   const visitorProbe = await fetch(BASE + '/', {
     headers: {
       Accept: 'text/html',
@@ -109,6 +124,124 @@ async function registrationCaptcha() {
   ok('超级管理员登录成功', login.status === 200 && !!cookie);
   const me = await req('GET', '/api/auth/me', { cookie });
   ok('会话有效并可读取权限', me.status === 200 && me.json.admin.role === 'super');
+  const previousBindingConfig = await req('GET', '/api/member-bindings/config', { cookie });
+  const bindingConfig = await req('PUT', '/api/member-bindings/config', {
+    cookie,
+    body: { fields: [
+      { key: 'contact_email', label: 'Contact email', type: 'email', required: true },
+      { key: 'member_code', label: 'Member code', type: 'text', required: false }
+    ] }
+  });
+  const bindingMemberName = 'bind' + Date.now();
+  const bindingMember = await req('POST', '/api/members', {
+    cookie, body: { username: bindingMemberName, password: 'binding-pass-123' }
+  });
+  const bindingMemberLogin = await req('POST', '/api/member/login', {
+    body: { username: bindingMemberName, password: 'binding-pass-123' }
+  });
+  const bindingMemberCookie = cookieFrom(bindingMemberLogin.res, 'ylmid');
+  const invalidBindingSubmit = await req('POST', '/api/member/binding-requests', {
+    cookie: bindingMemberCookie,
+    body: { data: { contact_email: 'not-an-email', member_code: 'M-42' } }
+  });
+  const bindingSubmit = await req('POST', '/api/member/binding-requests', {
+    cookie: bindingMemberCookie,
+    body: { data: { contact_email: 'member@example.com', member_code: 'M-42' } }
+  });
+  const bindingId = bindingSubmit.json && bindingSubmit.json.binding && bindingSubmit.json.binding.id;
+  const bindingPendingPage = await req('GET', '/account', { cookie: bindingMemberCookie });
+  const bindingList = await req('GET', '/api/member-bindings?status=pending', { cookie });
+  const bindingDetail = bindingId
+    ? await req('GET', `/api/member-bindings/${bindingId}`, { cookie })
+    : { status: 404 };
+  const bindingAudit = await req('GET', '/api/audit?limit=200', { cookie });
+  const bindingApproved = bindingId
+    ? await req('POST', `/api/member-bindings/${bindingId}/review`, { cookie, body: { decision: 'approved' } })
+    : { status: 404 };
+  const bindingPrivateStatus = await req('GET', '/api/member/me', { cookie: bindingMemberCookie });
+  const bindingApprovedPage = await req('GET', '/account', { cookie: bindingMemberCookie });
+  ok('会员绑定信息进入待审核流程，后台详情可审计查看，批准后会员只看到通过状态',
+    bindingConfig.status === 200 && bindingMember.status === 200 && bindingMemberLogin.status === 200 &&
+    invalidBindingSubmit.status === 400 && bindingSubmit.status === 200 && bindingPendingPage.text.includes('Application pending') &&
+    bindingList.status === 200 && bindingList.json.items.some((item) => item.id === bindingId) &&
+    bindingDetail.status === 200 && bindingDetail.json.request.values.contact_email === 'member@example.com' &&
+    bindingAudit.status === 200 && bindingAudit.json.items.some((item) => item.action === 'view' && item.target === 'member_binding_request') &&
+    bindingApproved.status === 200 && bindingPrivateStatus.json.binding.status === 'approved' &&
+    !JSON.stringify(bindingPrivateStatus.json).includes('member@example.com') &&
+    bindingApprovedPage.text.includes('Binding approved'));
+  const bindingReset = await req('PUT', '/api/member-bindings/config', {
+    cookie, body: { fields: previousBindingConfig.json && previousBindingConfig.json.fields || [] }
+  });
+  if (bindingMember.json && bindingMember.json.id) await req('DELETE', `/api/members/${bindingMember.json.id}`, { cookie });
+  ok('会员绑定表单可停用', bindingReset.status === 200);
+
+  const memberAnalytics = { visitorId: analyticsVisitorId, sessionId: analyticsSessionId, path: '/member/login' };
+  const memberLoginFailure = await req('POST', '/api/member/login', {
+    body: { username: 'demo001', password: 'wrong-pass', analytics: memberAnalytics }
+  });
+  const memberLoginSuccess = await req('POST', '/api/member/login', {
+    body: { username: 'demo001', password: '88888888', analytics: memberAnalytics }
+  });
+  ok('会员登录结果由服务端验证并记录', memberLoginFailure.status === 401 && memberLoginSuccess.status === 200);
+  const riskVisitorId = crypto.randomUUID();
+  const riskSessionId = crypto.randomUUID();
+  let failedRiskLogins = true;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const result = await req('POST', '/api/member/login', {
+      body: {
+        username: 'missing_' + Date.now() + '_' + attempt,
+        password: 'wrong-password',
+        analytics: { visitorId: riskVisitorId, sessionId: riskSessionId, path: '/member/login' }
+      }
+    });
+    failedRiskLogins = failedRiskLogins && result.status === 401;
+  }
+  ok('重复登录失败触发可解释风险评分', failedRiskLogins);
+  const analyticsOverview = await req('GET', '/api/admin/analytics/overview', { cookie });
+  const analyticsOnline = await req('GET', '/api/admin/visitors/online', { cookie });
+  const analyticsActivity = await req('GET', `/api/visitors/${analyticsVisitorId}/activity`, { cookie });
+  const analyticsCohorts = await req('GET', '/api/admin/analytics/cohorts', { cookie });
+  const adminNotifications = await req('GET', '/api/admin/notifications?status=unread', { cookie });
+  ok('监控总览统计在线访客与页面数据',
+    analyticsOverview.status === 200 && analyticsOverview.json.summary.onlineVisitors >= 1);
+  ok('管理员可查在线会话和用户事件轨迹',
+    analyticsOnline.status === 200 &&
+    analyticsOnline.json.items.some((item) => item.visitor_id === analyticsVisitorId && item.username === 'demo001') &&
+    analyticsActivity.status === 200 &&
+    analyticsActivity.json.items.some((item) => item.page === '/p/meetups' && item.label === 'Call [number]') &&
+    analyticsActivity.json.items.some((item) => item.label === 'login' && item.outcome === 'failure') &&
+    analyticsActivity.json.items.some((item) => item.label === 'login' && item.outcome === 'success'));
+  ok('风险列表提供低/中/高等级与触发理由',
+    analyticsOnline.json.items.some((item) => item.visitor_id === riskVisitorId &&
+      item.risk_score >= 60 && item.risk_level === 'high' && item.risk_reasons.length > 0));
+  ok('留存与转化接口返回日指标及成熟 cohort',
+    analyticsCohorts.status === 200 && Array.isArray(analyticsCohorts.json.daily) &&
+    Array.isArray(analyticsCohorts.json.retention));
+  ok('风险告警进入独立通知中心',
+    adminNotifications.status === 200 && adminNotifications.json.items.some((item) => item.category === 'security'));
+  const streamResponse = await fetch(BASE + '/api/admin/notifications/stream', { headers: { Cookie: cookie } });
+  const streamReader = streamResponse.body.getReader();
+  const streamFirst = await streamReader.read();
+  const streamReady = streamResponse.status === 200 &&
+    Buffer.from(streamFirst.value || []).toString('utf8').includes('event: ready');
+  await streamReader.cancel();
+  ok('管理员可连接已认证 SSE 实时事件流', streamReady);
+  const riskNotification = adminNotifications.json.items.find((item) => item.category === 'security');
+  const notificationRead = riskNotification
+    ? await req('POST', `/api/admin/notifications/${riskNotification.id}/read`, { cookie, body: {} })
+    : { status: 404 };
+  ok('管理员可将告警通知标记为已读', notificationRead.status === 200);
+  const forgedAuthEvent = await req('POST', '/api/analytics/events', {
+    body: {
+      visitorId: analyticsVisitorId,
+      sessionId: analyticsSessionId,
+      type: 'member_action',
+      path: '/member/login',
+      label: 'login',
+      outcome: 'success'
+    }
+  });
+  ok('浏览器不能伪造登录结果事件', forgedAuthEvent.status === 400);
   const noCsrf = await fetch(BASE + '/api/pages', { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: '{}' });
   ok('缺少 X-Requested-With 的写请求被拒绝', noCsrf.status === 403);
   const visitorLogs = await req('GET', '/api/visitors?limit=10', { cookie });
@@ -118,6 +251,135 @@ async function registrationCaptcha() {
     visitor.os === 'iOS' && visitor.browser === 'Safari' && visitor.member_id === null);
   const visitorLogsAnon = await req('GET', '/api/visitors');
   ok('未登录不能读取访客 IP 记录', visitorLogsAnon.status === 401);
+
+  const sessionMemberName = 'smoke' + Date.now();
+  const sessionMember = await req('POST', '/api/members', {
+    cookie, body: { username: sessionMemberName, nickname: 'Session Smoke', password: 'session-pass-123' }
+  });
+  const sessionMemberId = sessionMember.json && sessionMember.json.id;
+  const sessionMemberLogin = await req('POST', '/api/member/login', {
+    body: { username: sessionMemberName, password: 'session-pass-123' }
+  });
+  const securityName = 'sec_' + Date.now();
+  const securityCreated = await req('POST', '/api/admins', {
+    cookie, body: { username: securityName, password: 'security-pass-123', role: 'security' }
+  });
+  const securityLogin = await req('POST', '/api/auth/login', {
+    body: { username: securityName, password: 'security-pass-123' }
+  });
+  const securityCookie = cookieFrom(securityLogin.res);
+  const securitySessions = sessionMemberId
+    ? await req('GET', `/api/members/${sessionMemberId}/sessions`, { cookie: securityCookie })
+    : { status: 404, json: { items: [] } };
+  const securitySessionId = securitySessions.json.items && securitySessions.json.items[0] &&
+    securitySessions.json.items[0].session_id;
+  const sessionRevoked = securitySessionId
+    ? await req('POST', `/api/members/${sessionMemberId}/sessions/${securitySessionId}/revoke`, { cookie: securityCookie, body: {} })
+    : { status: 404 };
+  const sessionsAfterRevoke = sessionMemberId
+    ? await req('GET', `/api/members/${sessionMemberId}/sessions`, { cookie: securityCookie })
+    : { json: { items: [1] } };
+  const securityCannotEditPoints = sessionMemberId
+    ? await req('POST', `/api/members/${sessionMemberId}/points`, { cookie: securityCookie, body: { delta: 1, note: 'test' } })
+    : { status: 404 };
+  const securityCannotReadRawIp = await req('GET', '/api/visitors?limit=1', { cookie: securityCookie });
+  ok('安全运营角色可注销会员会话但不能改积分或查看原始 IP',
+    sessionMember.status === 200 && sessionMemberLogin.status === 200 &&
+    securityCreated.status === 200 && securityLogin.status === 200 &&
+    sessionRevoked.status === 200 && sessionsAfterRevoke.json.items.length === 0 &&
+    securityCannotEditPoints.status === 403 && securityCannotReadRawIp.status === 403);
+
+  const analystName = 'an_' + Date.now();
+  const analystCreated = await req('POST', '/api/admins', {
+    cookie, body: { username: analystName, password: 'analyst-pass-123', role: 'analyst' }
+  });
+  const analystLogin = await req('POST', '/api/auth/login', {
+    body: { username: analystName, password: 'analyst-pass-123' }
+  });
+  const analystCookie = cookieFrom(analystLogin.res);
+  const analystOverview = await req('GET', '/api/admin/analytics/overview', { cookie: analystCookie });
+  const analystVisitors = await req('GET', '/api/visitors?limit=1', { cookie: analystCookie });
+  const analystSessions = sessionMemberId
+    ? await req('GET', `/api/members/${sessionMemberId}/sessions`, { cookie: analystCookie })
+    : { status: 404 };
+  ok('数据分析角色可看分析但不能查看 IP 或管理会话',
+    analystCreated.status === 200 && analystLogin.status === 200 &&
+    analystOverview.status === 200 && analystVisitors.status === 403 && analystSessions.status === 403);
+  if (sessionMemberId) await req('DELETE', `/api/members/${sessionMemberId}`, { cookie });
+  if (securityCreated.json && securityCreated.json.id) await req('DELETE', `/api/admins/${securityCreated.json.id}`, { cookie });
+  if (analystCreated.json && analystCreated.json.id) await req('DELETE', `/api/admins/${analystCreated.json.id}`, { cookie });
+
+  const scopedName = 'scope_' + Date.now();
+  const scopedCreated = await req('POST', '/api/admins', {
+    cookie, body: {
+      username: scopedName,
+      password: 'scoped-pass-123',
+      role: 'viewer',
+      permissions: { read: ['analytics'], write: [] }
+    }
+  });
+  const scopedLogin = await req('POST', '/api/auth/login', {
+    body: { username: scopedName, password: 'scoped-pass-123' }
+  });
+  const scopedCookie = cookieFrom(scopedLogin.res);
+  const scopedMe = await req('GET', '/api/auth/me', { cookie: scopedCookie });
+  const scopedAnalytics = await req('GET', '/api/admin/analytics/overview', { cookie: scopedCookie });
+  const scopedPages = await req('GET', '/api/pages', { cookie: scopedCookie });
+  const scopedNotifications = await req('GET', '/api/admin/notifications', { cookie: scopedCookie });
+  const scopedAdmins = await req('GET', '/api/admins', { cookie: scopedCookie });
+  ok('自定义授权只允许已勾选模块，菜单权限同步返回',
+    scopedCreated.status === 200 && scopedLogin.status === 200 &&
+    scopedMe.json.permissions.read.length === 1 && scopedMe.json.permissions.read[0] === 'analytics' &&
+    scopedMe.json.modules.length === 1 && scopedMe.json.modules[0].key === 'analytics' &&
+    Object.keys(scopedMe.json.settings).every((key) => key === 'site_name') &&
+    scopedAnalytics.status === 200 && scopedPages.status === 403 &&
+    scopedNotifications.status === 403 && scopedAdmins.status === 403);
+  const invalidScopedPermissions = await req('POST', '/api/admins', {
+    cookie, body: {
+      username: 'invalid_' + Date.now(),
+      password: 'invalid-pass-123',
+      role: 'viewer',
+      permissions: { read: [], write: ['pages'] }
+    }
+  });
+  ok('拒绝管理权限不包含查看权限的错误授权', invalidScopedPermissions.status === 400);
+  const scopedChanged = await req('PUT', `/api/admins/${scopedCreated.json.id}`, {
+    cookie,
+    body: { permissions: { read: ['pages'], write: [] } }
+  });
+  const scopedOldSession = await req('GET', '/api/auth/me', { cookie: scopedCookie });
+  const scopedRelogin = await req('POST', '/api/auth/login', {
+    body: { username: scopedName, password: 'scoped-pass-123' }
+  });
+  const scopedNewCookie = cookieFrom(scopedRelogin.res);
+  const scopedUpdatedPages = await req('GET', '/api/pages', { cookie: scopedNewCookie });
+  const scopedWriteDenied = await req('POST', '/api/pages', { cookie: scopedNewCookie, body: { title: 'Denied page' } });
+  const scopedUpdatedAnalytics = await req('GET', '/api/admin/analytics/overview', { cookie: scopedNewCookie });
+  ok('超级管理员改权后旧会话失效，新授权即时生效',
+    scopedChanged.status === 200 && scopedOldSession.status === 401 &&
+    scopedUpdatedPages.status === 200 && scopedWriteDenied.status === 403 && scopedUpdatedAnalytics.status === 403);
+  if (scopedCreated.json && scopedCreated.json.id) await req('DELETE', `/api/admins/${scopedCreated.json.id}`, { cookie });
+
+  const dashboardName = 'dash_' + Date.now();
+  const dashboardCreated = await req('POST', '/api/admins', {
+    cookie, body: {
+      username: dashboardName,
+      password: 'dashboard-pass-123',
+      role: 'viewer',
+      permissions: { read: ['dashboard'], write: [] }
+    }
+  });
+  const dashboardLogin = await req('POST', '/api/auth/login', {
+    body: { username: dashboardName, password: 'dashboard-pass-123' }
+  });
+  const dashboardCookie = cookieFrom(dashboardLogin.res);
+  const restrictedStats = await req('GET', '/api/stats', { cookie: dashboardCookie });
+  ok('工作台汇总不会泄露未授权模块的统计或记录',
+    dashboardCreated.status === 200 && dashboardLogin.status === 200 && restrictedStats.status === 200 &&
+    Object.keys(restrictedStats.json.counts).length === 0 &&
+    restrictedStats.json.recent.length === 0 && restrictedStats.json.leads.length === 0 &&
+    restrictedStats.json.publishLog.length === 0);
+  if (dashboardCreated.json && dashboardCreated.json.id) await req('DELETE', `/api/admins/${dashboardCreated.json.id}`, { cookie });
 
   const editorLogin = await req('POST', '/api/auth/login', { body: { username: 'editor', password: 'editor123456' } });
   const editorCookie = cookieFrom(editorLogin.res);
@@ -211,12 +473,29 @@ async function registrationCaptcha() {
 
   // ---------- lead form ----------
   console.log('\n[5] 前台表单提交');
-  const lead = await req('POST', '/api/leads', { body: { formId: 1, data: { nickname: '验收访客', contact: '13800000000', message: '自动化验收' } } });
+  const lead = await req('POST', '/api/leads', {
+    body: {
+      formId: 1,
+      data: { nickname: '验收访客', contact: '13800000000', message: '自动化验收' },
+      analytics: { visitorId: analyticsVisitorId, sessionId: analyticsSessionId, path: '/p/about' }
+    }
+  });
   ok('提交留言成功', lead.status === 200 && lead.json.ok);
-  const leadBad = await req('POST', '/api/leads', { body: { formId: 1, data: { nickname: '', message: '' } } });
+  const leadBad = await req('POST', '/api/leads', {
+    body: {
+      formId: 1,
+      data: { nickname: '', message: '' },
+      analytics: { visitorId: analyticsVisitorId, sessionId: analyticsSessionId, path: '/p/about' }
+    }
+  });
   ok('必填校验生效 400', leadBad.status === 400);
   const subs = await req('GET', '/api/submissions', { cookie });
   ok('后台可读取留言', subs.status === 200 && subs.json.items.some((s) => JSON.parse(s.data).nickname === '验收访客'));
+  const formEvents = await req('GET', '/api/admin/analytics/events?type=form_submit', { cookie });
+  ok('表单成功与失败状态由服务端记录且不含字段值',
+    formEvents.status === 200 &&
+    formEvents.json.items.some((item) => item.outcome === 'success' && item.label === 'contact') &&
+    formEvents.json.items.some((item) => item.outcome === 'failure' && item.label === 'contact'));
 
   // ---------- members ----------
   console.log('\n[6] 会员体系（注册 / 登录 / 积分 / 停用）');

@@ -131,7 +131,11 @@
       fetch('/api/leads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ formId: Number(form.getAttribute('data-form-id')), data: data })
+        body: JSON.stringify({
+          formId: Number(form.getAttribute('data-form-id')),
+          data: data,
+          analytics: window.SiteAnalytics ? window.SiteAnalytics.identity() : null
+        })
       })
         .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
         .then(function (res) {

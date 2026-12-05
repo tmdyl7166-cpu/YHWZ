@@ -34,6 +34,9 @@ const MIME = {
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
   '.mov': 'video/quicktime',
+  '.apk': 'application/octet-stream',
+  '.exe': 'application/octet-stream',
+  '.msi': 'application/octet-stream',
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8'
 };
@@ -63,6 +66,11 @@ function sendFile(req, res, file, cache = 'public, max-age=3600') {
   try { stat = fs.statSync(file); } catch (_) { return false; }
   if (!stat.isFile()) return false;
   const type = contentType(file);
+  const packageName = /^package-[a-z0-9-]+\.(?:apk|exe|msi)$/i.test(path.basename(file)) ? path.basename(file) : '';
+  const packageHeaders = packageName ? {
+    'Content-Disposition': `attachment; filename="${packageName}"`,
+    'X-Content-Type-Options': 'nosniff'
+  } : {};
   const range = req.headers.range;
   if (range && /^bytes=/.test(range)) {
     const parts = range.replace(/bytes=/, '').split('-');
@@ -78,7 +86,8 @@ function sendFile(req, res, file, cache = 'public, max-age=3600') {
       'Content-Length': end - start + 1,
       'Content-Range': `bytes ${start}-${end}/${stat.size}`,
       'Accept-Ranges': 'bytes',
-      'Cache-Control': cache
+      'Cache-Control': cache,
+      ...packageHeaders
     });
     fs.createReadStream(file, { start, end }).pipe(res);
     return true;
@@ -87,7 +96,8 @@ function sendFile(req, res, file, cache = 'public, max-age=3600') {
     'Content-Type': type,
     'Content-Length': stat.size,
     'Accept-Ranges': 'bytes',
-    'Cache-Control': cache
+    'Cache-Control': cache,
+    ...packageHeaders
   });
   fs.createReadStream(file).pipe(res);
   return true;
@@ -177,7 +187,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       // static public
-      if (['/site.css', '/site.js', '/member.css', '/member.js', '/favicon.svg'].includes(pathname)) {
+      if (['/site.css', '/site.js', '/member.css', '/member.js', '/analytics.js', '/favicon.svg'].includes(pathname)) {
         const file = path.join(PUBLIC_DIR, pathname.slice(1));
         if (sendFile(req, res, file, 'no-cache')) return;
       }
@@ -317,5 +327,10 @@ function scheduleActivationRoundSettlement() {
   }, delay);
 }
 
-process.on('SIGTERM', () => server.close(() => process.exit(0)));
-process.on('SIGINT', () => server.close(() => process.exit(0)));
+function shutdown() {
+  api.closeNotificationStreams();
+  server.close(() => process.exit(0));
+}
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
