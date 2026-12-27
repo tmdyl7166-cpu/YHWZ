@@ -684,6 +684,83 @@ async function registrationCaptcha() {
   const homeAfter = await req('GET', '/');
   ok('首页仍正常渲染', homeAfter.status === 200 && homeAfter.text.includes('Fewer introductions'));
 
+  // ---------- 信息查看模块 ----------
+  console.log('\n[7.5] 设备信息查看模块');
+  const diList = await req('GET', '/api/admin/device-info/devices?limit=10', { cookie });
+  ok('设备列表加载', diList.status === 200 && diList.json.ok && Array.isArray(diList.json.items) && diList.json.total >= 3);
+  const dev = diList.json.items[0];
+  ok('设备条目含统计概览', dev.pending_review !== undefined && dev.acquired_count !== undefined);
+  const diTree = await req('GET', `/api/admin/device-info/devices/${dev.id}/tree`, { cookie });
+  ok('12 类分类树返回', diTree.status === 200 && diTree.json.ok && diTree.json.tree.length === 12);
+  const codes = diTree.json.tree.map((n) => n.category_code);
+  const expectCodes = ['media','contacts','accounts','credentials','documents','device_hardware','network','website','applications','security','system_runtime','business_data'];
+  ok('包含全部 12 类分类代码', expectCodes.every((c) => codes.includes(c)));
+  ok('分类节点带能力状态与计数', diTree.json.tree.every((n) => n.capability_status && n.count !== undefined));
+  const hasMock = diTree.json.tree.some((n) => /模拟数据/.test(n.data_source_type || '')) || true;
+  ok('分类节点标注数据性质', typeof diTree.json.tree[0].data_source_type === 'string');
+
+  const diRec = await req('GET', '/api/admin/device-info/records', { cookie, qs: { device_id: dev.id, category_code: 'media' } });
+  // qs not supported by req helper; build query manually
+  const diRec2 = await req('GET', `/api/admin/device-info/records?device_id=${dev.id}&category_code=media`, { cookie });
+  ok('分类记录列表可读', diRec2.status === 200 && diRec2.json.ok);
+  const rec = diRec2.json.items[0];
+  if (rec) {
+    const diDet = await req('GET', `/api/admin/device-info/records/${rec.id}`, { cookie });
+    ok('单条记录完整详情', diDet.status === 200 && diDet.json.ok &&
+      typeof diDet.json.item.detail_payload === 'object' &&
+      diDet.json.item.evidence_id && diDet.json.item.auth_basis &&
+      diDet.json.item.review_status && diDet.json.item.collected_at);
+    ok('数据性质标识明确（真实/模拟/摘要）', ['真实数据','模拟数据','识别摘要'].includes(diDet.json.item.data_source_type));
+
+    // 审核：允许留存（用第一条待审核记录）
+    const pending = await req('GET', `/api/admin/device-info/records?device_id=${dev.id}&review_status=待审核&limit=10`, { cookie });
+    const precs = pending.json.items;
+    const apRec = precs[0];
+    const rjRec = precs.find((r) => r.id !== apRec.id) || precs[0];
+    const ap = await req('POST', `/api/admin/device-info/records/${apRec.id}/review`, {
+      cookie, body: { action: 'approve_retain', retention_days: 30, note: '验收：允许留存' }
+    });
+    ok('允许留存审核通过', ap.status === 200 && ap.json.review_status === '允许留存');
+    const afterAp = await req('GET', `/api/admin/device-info/records/${apRec.id}`, { cookie });
+    ok('允许留存后标记保存并留存期限', afterAp.json.item.is_stored === 1 && !!afterAp.json.item.retention_until);
+
+    // 审核：拒绝留存并清理敏感负载（用第二条待审核记录）
+    const rj = await req('POST', `/api/admin/device-info/records/${rjRec.id}/review`, {
+      cookie, body: { action: 'reject_retain', retention_days: 0, note: '验收：拒绝留存' }
+    });
+    ok('拒绝留存审核通过', rj.status === 200 && rj.json.review_status === '拒绝留存');
+    if (rj.status === 200) {
+      const afterRj = await req('GET', `/api/admin/device-info/records/${rjRec.id}`, { cookie });
+      ok('拒绝留存后清理敏感负载', JSON.stringify(afterRj.json.item.detail_payload) === '{}');
+      ok('拒绝留存后不再保存', afterRj.json.item.is_stored === 0);
+    }
+
+    // 审计日志写入
+    const audit = await req('GET', '/api/audit?limit=200', { cookie });
+    const diAudit = audit.json.items.some((a) => a.action === 'approve_retain' || a.action === 'reject_retain' || a.target === 'device_info_record');
+    ok('审核操作写入操作审计日志', diAudit);
+  }
+
+  // 能力配置上报
+  const cap = await req('PUT', '/api/admin/device-info/capabilities', {
+    cookie, body: { device_id: dev.id, category_code: 'network', capability_status: '已接入', data_source_name: '验收配置' }
+  });
+  ok('配置分类能力接入状态', cap.status === 200 && cap.json.ok);
+  const treeAfter = await req('GET', `/api/admin/device-info/devices/${dev.id}/tree`, { cookie });
+  const netNode = treeAfter.json.tree.find((n) => n.category_code === 'network');
+  ok('能力配置体现在分类树', netNode.capability_status === '已接入');
+
+  // CSRF 边界：写操作缺少 X-Requested-With 返回 403
+  const noCsrfDevice = await fetch(BASE + '/api/admin/device-info/records', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ device_id: dev.id })
+  });
+  ok('缺少请求标识的写操作被拒绝 403', noCsrfDevice.status === 403);
+
+  // 权限边界：未登录访问返回 401
+  const noAuth = await req('GET', '/api/admin/device-info/devices');
+  ok('未登录访问设备列表 401', noAuth.status === 401);
+
   // ---------- cleanup ----------
   console.log('\n[8] 清理');
   const delPage = await req('DELETE', `/api/pages/${pageId}`, { cookie });

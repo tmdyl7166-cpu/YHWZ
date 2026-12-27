@@ -206,7 +206,7 @@ class CDP {
     console.log('  DIAG  ' + JSON.stringify(diag));
     console.log('  ERRORS ' + JSON.stringify(cdp.errors().slice(0, 6)));
     check('表单登录并进入后台', loginState.appShown === true, JSON.stringify(loginState));
-    check('侧边栏模块渲染', loginState.nav === 13, JSON.stringify(loginState));
+    check('侧边栏模块渲染', loginState.nav === 14, JSON.stringify(loginState));
     const dash = await cdp.evaluate(`(() => ({
       appShown: !document.getElementById('app').hidden,
       navCount: document.querySelectorAll('.nav-item').length,
@@ -215,7 +215,7 @@ class CDP {
       rows: document.querySelectorAll('table tbody tr').length
     }))()`);
     check('进入后台主界面', dash.appShown === true);
-    check('侧边栏 13 个模块（含会员管理）', dash.navCount === 13, String(dash.navCount));
+    check('侧边栏 14 个模块（含信息查看）', dash.navCount === 14, String(dash.navCount));
     check('工作台统计卡渲染', dash.statCount === 4, String(dash.statCount));
     check('工作台加载最近页面', dash.rows >= 3, String(dash.rows));
     await cdp.shot('04-dashboard.png');
@@ -429,6 +429,58 @@ class CDP {
     check('调分弹窗打开', adj.open === true, JSON.stringify(adj));
     check('快捷加减按钮渲染', adj.chips >= 7, String(adj.chips));
     await cdp.shot('15-admin-points.png');
+
+    // ---- admin 设备信息查看 ----
+    console.log('\n[H] 后台设备信息查看');
+    await cdp.send('Page.navigate', { url: BASE + '/admin#/device_info' });
+    await sleep(2500);
+    const diList = await cdp.evaluate(`(() => {
+      const btns = document.querySelectorAll('#view [data-open]');
+      return { count: btns.length, overflow: document.documentElement.scrollWidth > window.innerWidth + 2 };
+    })()`);
+    check('设备列表视图渲染', diList.count >= 3, String(diList.count));
+    check('桌面端无横向溢出', diList.overflow === false, String(diList.overflow));
+    await cdp.shot('16-admin-device-list.png');
+
+    const diOpen = await cdp.evaluate(`(async () => {
+      const btn = document.querySelector('#view [data-open]');
+      if (!btn) return { opened: false };
+      btn.click();
+      await new Promise(r=>setTimeout(r,1200));
+      const nodes = document.querySelectorAll('.tree-node');
+      return { opened: true, treeNodes: nodes.length };
+    })()`);
+    check('点击设备进入分类树视图', diOpen.opened === true, JSON.stringify(diOpen));
+    check('12 类分类树节点全部渲染', diOpen.treeNodes === 12, String(diOpen.treeNodes));
+    await cdp.shot('17-admin-device-tree.png');
+
+    const diCat = await cdp.evaluate(`(async () => {
+      const node = document.querySelector('.tree-node');
+      if (!node) return { clicked: false };
+      node.click();
+      await new Promise(r=>setTimeout(r,1000));
+      const rows = document.querySelectorAll('#diRecordsBody tbody tr').length;
+      const hasDetail = !!document.querySelector('#diRecordsBody [data-detail]');
+      const source = document.querySelectorAll('#diRecordsBody .badge').length > 0;
+      return { clicked: true, rows, hasDetail, source };
+    })()`);
+    check('点击分类显示记录列表', diCat.clicked === true, JSON.stringify(diCat));
+    check('分类记录表格与操作按钮渲染', diCat.hasDetail === true, String(diCat.hasDetail));
+    check('数据性质徽章渲染', diCat.source === true, String(diCat.source));
+    await cdp.shot('18-admin-device-records.png');
+
+    const diDet = await cdp.evaluate(`(async () => {
+      const btn = document.querySelector('#diRecordsBody [data-detail]');
+      if (!btn) return { opened: false };
+      btn.click();
+      await new Promise(r=>setTimeout(r,1000));
+      const drawer = document.querySelector('.di-drawer');
+      const sections = document.querySelectorAll('.di-section-title').length;
+      return { opened: !!drawer, sections };
+    })()`);
+    check('点击详情打开统一详情抽屉', diDet.opened === true, JSON.stringify(diDet));
+    check('详情抽屉含公共头部与字段区', diDet.sections >= 4, String(diDet.sections));
+    await cdp.shot('19-admin-device-detail.png');
 
     // ---- mobile ----
     console.log('\n[I] 移动端适配（390×844 / 360×640）');
